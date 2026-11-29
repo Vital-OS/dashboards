@@ -16,6 +16,10 @@ name: repo-dashboard
 on:
   workflow_call:
     inputs:
+      engine_owner:
+        description: Owner of the dashboard engine repository
+        type: string
+        default: nimmsel23
       deep:
         description: Claude-Tiefenanalyse ausführen
         type: boolean
@@ -65,10 +69,19 @@ jobs:
             echo "::warning::Branch $WANT fehlt im Repo, baue $(git rev-parse --abbrev-ref HEAD) ($(git rev-parse --short HEAD))."
           fi
 
+      - name: Validate engine owner
+        env:
+          ENGINE_OWNER: ${{ inputs.engine_owner }}
+        run: |
+          case "$ENGINE_OWNER" in
+            nimmsel23|vitalos-org) ;;
+            *) echo "::error::Unexpected dashboard engine owner"; exit 1 ;;
+          esac
+
       - name: Checkout Engine
         uses: actions/checkout@v4
         with:
-          repository: nimmsel23/dashboards
+          repository: ${{ inputs.engine_owner }}/dashboards
           ref: engine
           path: engine-src
 
@@ -156,6 +169,8 @@ jobs:
 
       - name: Zustand sichern (Branch dashboard)
         id: state
+        env:
+          ENGINE_OWNER: ${{ inputs.engine_owner }}
         run: |
           echo "generated_at=$(python3 -c "import json;print(json.load(open('site-dash/dashboard.json'))['evidence']['generated_at'])")" >> "$GITHUB_OUTPUT"
           cd repo
@@ -169,7 +184,7 @@ jobs:
           cd ../statewt
           cp ../site-dash/index.html ../site-dash/dashboard.json .
           [ -f ../state/deep.md ] && cp ../state/deep.md ../state/deep.meta.json . || true
-          printf '# dashboard\n\nAutomatisch gepflegter Zustand des Living Dashboards (index.html, dashboard.json, deep.md).\nNicht von Hand bearbeiten. Engine: nimmsel23/dashboards@engine\n' > README.md
+          printf '# dashboard\n\nAutomatisch gepflegter Zustand des Living Dashboards (index.html, dashboard.json, deep.md).\nNicht von Hand bearbeiten. Engine: %s/dashboards@engine\n' "$ENGINE_OWNER" > README.md
           git add -A
           git commit -q -m "dashboard: $(python3 -c "import json;a=json.load(open('dashboard.json'))['assessment'];print(a['status'], '-', ((a.get('ai') or {}).get('headline') or 'ohne KI'))")" || { echo "Keine Änderung."; exit 0; }
           git push -q origin dashboard
