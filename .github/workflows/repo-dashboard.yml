@@ -74,7 +74,7 @@ jobs:
           ENGINE_OWNER: ${{ inputs.engine_owner }}
         run: |
           case "$ENGINE_OWNER" in
-            nimmsel23|vitalos-org) ;;
+            nimmsel23|Vital-OS) ;;
             *) echo "::error::Unexpected dashboard engine owner"; exit 1 ;;
           esac
 
