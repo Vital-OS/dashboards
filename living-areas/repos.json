@@ -1,21 +1,21 @@
-# Living Areas — Quellen (Schema 1)
-
-Konsumenten-Konfiguration fuer living-areas/gen-boards.py und pull-evidence.py.
-Die Publisher (area-evidence.yml in nimmsel23/dashboards@engine) schreiben pro
-Repo ein area-evidence.json auf den Branch "dashboard"; dieser Konsument zieht
-die Bundles ueber die GitHub-API statt ganze Repos zu klonen.
-
-Eintraege im Abschnitt "sources" pro Living-Areas-Repo:
-  id     = Bundle-ID (Dateiname bundles/<id>.json)
-  repo   = "owner/repo" des Quell-Repo (muss area-evidence.yml aufrufen)
-  branch = Branch mit den echten Dateien (auch der, den die CI auscheckt)
-
-Abschnitt "areas" definiert die Boards:
-  source = Bundle-ID, aus der das Board gelesen wird
-  also   = zusaetzliche Bundles, aus denen das Board quergelesen
-           (vitaltrainer liest den FOKUS-Plan aus business; vitalos liest
-           Verträge/Aufgaben aus vos). Zusaetzliche Bundles fehlen-unkritisch:
-           das Board zeigt dann "fehlt" statt abzubrechen.
-
-Beim Repo-Umzug (z. B. nach Vital-OS) nur die "repo"-Felder aendern — der
-Rest der Pipeline (Publisher, Konsument, Boards) bleibt unveraendert.
+{
+  "schema": 1,
+  "issues_repo": "nimmsel23/vitalos",
+  "sources": [
+    {"id": "workspace", "repo": "nimmsel23/workspace", "branch": "master"},
+    {"id": "vitaltrainer", "repo": "nimmsel23/business-vitaltraining", "branch": "master"},
+    {"id": "creator", "repo": "nimmsel23/business-creator", "branch": "master"},
+    {"id": "business", "repo": "nimmsel23/obsidian-business", "branch": "master"},
+    {"id": "vitalos", "repo": "nimmsel23/vitalos", "branch": "master"},
+    {"id": "coach", "repo": "nimmsel23/coach-dev", "branch": "dev"},
+    {"id": "vosorg", "repo": "nimmsel23/vos", "branch": "main", "board": false}
+  ],
+  "areas": [
+    {"id": "workspace", "title": "workspace Hub", "issue": 28, "source": "workspace"},
+    {"id": "vitaltrainer", "title": "VitalTraining", "issue": 29, "source": "vitaltrainer", "also": ["business"]},
+    {"id": "creator", "title": "creator", "issue": 30, "source": "creator"},
+    {"id": "business", "title": "business Vault", "issue": 31, "source": "business"},
+    {"id": "vitalos", "title": "vitalos Meta", "issue": 32, "source": "vitalos", "also": ["vosorg"]},
+    {"id": "coach", "title": "coach-dev", "issue": 33, "source": "coach"}
+  ]
+}
