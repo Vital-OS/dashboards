@@ -1,0 +1,87 @@
+name: Area Evidence (Publisher)
+
+# Publisher-Pattern: wird von jedem Living-Areas-Repo per "uses:" als
+# wiederverwendbarer Workflow aufgerufen. Sammelt Belege lokal im
+# Repo-Kontext und schiebt area-evidence.json auf den Branch "dashboard".
+# Nutzer-Workflows liegen im jeweiligen Repo unter .github/workflows/.
+#
+# Schnittstelle (muss mit engine/area-evidence.py und living-areas/repos.json passen):
+#   inputs.area  = Bereichs-ID (workspace, vitaltrainer, creator, business, vitalos, coach, vosorg)
+#   inputs.branch  = Branch mit den echten Dateien (default: master; coach-dev: dev; vos: main)
+#   inputs.engine_ref = Branch dieses Repos mit engine/area-evidence.py
+#   outputs: Branch "dashboard" im aufrufenden Repo, Datei area-evidence.json (Schema siehe area-evidence.py SCHEMA)
+
+on:
+  workflow_call:
+    inputs:
+      area:
+        description: 'Bereichs-ID (entspricht Collector in engine/area-evidence.py)'
+        required: true
+        type: string
+      branch:
+        description: 'Branch mit den echten Dateien'
+        required: false
+        type: string
+        default: master
+      engine_ref:
+        description: 'Ref in nimmsel23/dashboards mit engine/area-evidence.py'
+        required: false
+        type: string
+        default: engine
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: area-evidence-${{ inputs.area }}
+      cancel-in-progress: false
+    steps:
+      - name: Aufrufendes Repo (Arbeitsbranch) auschecken
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 50
+          path: repo
+
+      - name: Engine (Collector) auschecken
+        uses: actions/checkout@v4
+        with:
+          repository: nimmsel23/dashboards
+          ref: ${{ inputs.engine_ref }}
+          path: engine-src
+          sparse-checkout: engine
+
+      - name: Evidence-Bundle erzeugen
+        working-directory: repo
+        run: |
+          python3 ../engine-src/engine/area-evidence.py \
+            --area "${{ inputs.area }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --branch "${{ inputs.branch }}" \
+            --out ../area-evidence.json
+
+      - name: Bundle auf Branch dashboard sichern
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin dashboard >/dev/null 2>&1; then
+            git worktree add ../state dashboard
+          else
+            git worktree add --orphan ../state
+            cd ../state
+            git rm -rf . >/dev/null 2>&1 || true
+            printf '# dashboard\n\nMaschinelle Belege der Living-Areas-Pipeline. Nicht von Hand bearbeiten.\n' > README.md
+            git add README.md
+            git commit -q -m 'dashboard: init'
+          fi
+          cd ../state
+          git pull --rebase --quiet origin dashboard || true
+          cp ../area-evidence.json .
+          git add area-evidence.json
+          git commit -q -m "area-evidence: ${{ inputs.area }} $(date -u +%FT%TZ)" || true
+          git push -q origin dashboard
