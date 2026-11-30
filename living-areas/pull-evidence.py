@@ -8,7 +8,7 @@ nur diese eine Datei pro Repo ueber die GitHub-API.
 
 Aufruf:  python3 pull-evidence.py [--config living-areas/repos.json] [--out living-areas/bundles]
 
-Laueuft bewusst gnadenlos-weiter: Fehlt ein Bundle, wird bundles/<id>.json als
+Läuft bewusst gnadenlos-weiter: Fehlt ein Bundle, wird bundles/<id>.json als
 {"error": "fehlt (HTTP <code>)"} geschrieben und der Exit-Code bleibt 0 —
 gen-boards.py rendert dafuer "fehlt"-Zeilen statt abzubrechen.
 Authentifizierung optional via GH_TOKEN (bei privaten Repos noetig).
