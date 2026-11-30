@@ -1,149 +1,36 @@
 #!/usr/bin/env python3
-"""Generate living Area-Boards from local repo evidence → living-areas/boards/*.md
+"""Generate living Area-Boards from area-evidence bundles → living-areas/boards/*.md
+
+Konsument-Seite des Publisher-Patterns: Kein Repo wird geklont. Die Sibling-Repos
+publizieren area-evidence.json auf ihren Branch "dashboard" (via
+.github/workflows/area-evidence.yml, reusable aus dashboards@engine);
+living-areas/pull-evidence.py zieht die Bundles nach living-areas/bundles/.
+Dieser Generator liest nur bundles/<id>.json.
 
 Usage:
   python3 living-areas/gen-boards.py           # write boards + BOARDS.md
-  python3 living-areas/gen-boards.py --check   # exit 1 if boards stale vs sources
+  python3 living-areas/gen-boards.py --check   # exit 1 if boards stale vs bundles
 
-No network required. Missing paths → "fehlt". Never invents KPIs.
+No network required. Missing bundles → "fehlt". Never invents KPIs.
+Quellen-/Board-Zuordnung: living-areas/repos.json.
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
-import os
-import re
-import subprocess
+import json
 import sys
 from pathlib import Path
 
-# BOARDS_HOME: Basis der Sibling-Repos (CI checkt sie nach $RUNNER_TEMP/siblings aus).
-HOME = Path(os.environ.get("BOARDS_HOME") or Path.home())
 ROOT = Path(__file__).resolve().parent  # living-areas/
-VITALOS_ROOT = Path(os.environ["VITALOS_ROOT"]) if os.environ.get("VITALOS_ROOT") else (HOME / "vitalos")
 BOARDS_DIR = ROOT / "boards"
 BOARDS_INDEX = ROOT / "BOARDS.md"
-COORD = ROOT  # alias for relative prints
-
-AREAS = [
-    {
-        "id": "workspace",
-        "title": "workspace Hub",
-        "issue": 28,
-        "repo": "nimmsel23/workspace",
-        "root": HOME / "workspace",
-    },
-    {
-        "id": "vitaltrainer",
-        "title": "VitalTraining",
-        "issue": 29,
-        "repo": "nimmsel23/business-vitaltraining",
-        "root": HOME / "vitaltrainer",
-    },
-    {
-        "id": "creator",
-        "title": "creator",
-        "issue": 30,
-        "repo": "nimmsel23/business-creator",
-        "root": HOME / "creator",
-    },
-    {
-        "id": "business",
-        "title": "business Vault",
-        "issue": 31,
-        "repo": "nimmsel23/obsidian-business",
-        "root": HOME / "business",
-    },
-    {
-        "id": "vitalos",
-        "title": "vitalos Meta",
-        "issue": 32,
-        "repo": "nimmsel23/vitalos",
-        "root": VITALOS_ROOT,
-    },
-    {
-        "id": "coach",
-        "title": "coach-dev",
-        "issue": 33,
-        "repo": "nimmsel23/coach-dev",
-        "root": HOME / "dev" / "coach-dev",
-    },
-]
+BUNDLES_DIR = ROOT / "bundles"
+CONFIG = ROOT / "repos.json"
 
 
 def now_iso() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def run(cmd: list[str], cwd: Path | None = None) -> str:
-    try:
-        p = subprocess.run(
-            cmd,
-            cwd=str(cwd) if cwd else None,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        if p.returncode != 0:
-            return ""
-        return (p.stdout or "").strip()
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-
-
-def git_sha(root: Path) -> str:
-    return run(["git", "rev-parse", "--short", "HEAD"], cwd=root) or "fehlt"
-
-
-def git_sb(root: Path) -> str:
-    return run(["git", "status", "-sb"], cwd=root) or "fehlt"
-
-
-def git_log(root: Path, n: int = 8) -> list[str]:
-    out = run(["git", "log", f"-{n}", "--oneline"], cwd=root)
-    return out.splitlines() if out else []
-
-
-def exists(p: Path) -> bool:
-    try:
-        return p.exists()
-    except OSError:
-        return False
-
-
-def list_names(p: Path, pattern: str = "*") -> list[str]:
-    if not exists(p):
-        return []
-    try:
-        return sorted(x.name for x in p.glob(pattern) if x.is_file() or x.is_dir())
-    except OSError:
-        return []
-
-
-def read_head(p: Path, n: int = 40) -> str:
-    if not exists(p):
-        return ""
-    try:
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-        return "\n".join(lines[:n])
-    except OSError:
-        return ""
-
-
-def grep_file(p: Path, pattern: str, max_hits: int = 12) -> list[str]:
-    if not exists(p):
-        return []
-    try:
-        rx = re.compile(pattern, re.I)
-        hits = []
-        for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            if rx.search(line):
-                hits.append(f"L{i}: {line.strip()[:160]}")
-                if len(hits) >= max_hits:
-                    break
-        return hits
-    except OSError:
-        return []
 
 
 def md_list(items: list[str], empty: str = "fehlt") -> str:
@@ -157,152 +44,127 @@ def section(title: str, body: str) -> str:
     return f"## {title}\n\n{body}\n"
 
 
-def gen_workspace(root: Path) -> str:
-    agents = list_names(root / ".claude" / "agents", "*.md")
-    prompts = list_names(root / "team" / "prompts", "*.md")
-    berichte = [n for n in list_names(root / "team" / "berichte", "*.md") if n != "VORLAGE.md"]
-    siblings = []
-    for name in ("creator", "vitaltrainer", "business"):
-        link = root / name
-        ok = link.is_symlink() and link.resolve().is_dir()
-        siblings.append(f"{name}: {'ok → ' + str(link.resolve()) if ok else 'fehlt/broken'}")
-    auto = read_head(root / "team" / "AUTOMATISIERUNG.md", 25)
-    offen = grep_file(root / "team" / "TEAM.md", r"Offen|Avatarin|Automatisierung")
+def load_bundle(area_id: str) -> dict | None:
+    p = BUNDLES_DIR / f"{area_id}.json"
+    if not p.exists():
+        return None
+    try:
+        b = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return b if "data" in b else None  # Fehler-Bundle ({"error": ...}) → None
+
+
+def bundle_missing_note(area_id: str) -> str:
+    p = BUNDLES_DIR / f"{area_id}.json"
+    if p.exists():
+        try:
+            err = json.loads(p.read_text(encoding="utf-8")).get("error", "fehlt")
+        except (OSError, json.JSONDecodeError):
+            err = "fehlt"
+        return section("Hinweis", f"- Evidence-Bundle `{area_id}`: {err}. Publisher-Workflow laeuft? (`.github/workflows/area-evidence.yml`)\n")
+    return section("Hinweis", f"- Evidence-Bundle `{area_id}` fehlt (pull-evidence.py gelaufen?).\n")
+
+
+def git_block(bundle: dict | None) -> str:
+    if bundle is None:
+        return "fehlt"
+    return f"```\n{bundle.get('git_sb') or 'fehlt'}\n```\n\nSHA `{bundle.get('sha') or 'fehlt'}`\n"
+
+
+def gen_workspace(b: dict, extra: dict[str, dict | None]) -> str:
+    d = b["data"]
+    agents = d.get("agents", [])
+    prompts = d.get("prompts", [])
+    berichte = d.get("berichte", [])
     parts = [
         section("1. Team", md_list(agents) + f"\nAgenten-Dateien: **{len(agents)}** (Evidence: `.claude/agents/`).\n"),
         section("2. Wochenrhythmus", md_list(prompts) + f"\nBerichte (ohne Vorlage): **{len(berichte)}** — {', '.join(berichte) or 'keine'}.\n"),
-        section("3. Git / Siblings", f"```\n{git_sb(root)}\n```\n\nSHA `{git_sha(root)}`\n\n" + md_list(siblings)),
-        section("4. Automation backlog", "AUTOMATISIERUNG.md Kopf:\n\n```\n" + (auto or "fehlt") + "\n```\n"),
-        section("5. Owner-Offen (TEAM.md Treffer)", md_list(offen)),
+        section("3. Git / Siblings", git_block(b) + "\n" + md_list(d.get("siblings", []))),
+        section("4. Automation backlog", "AUTOMATISIERUNG.md Kopf:\n\n```\n" + (d.get("automat_head") or "fehlt") + "\n```\n"),
+        section("5. Owner-Offen (TEAM.md Treffer)", md_list(d.get("team_hits", []))),
         section("6. Outbound-Guard", "- Agenten nur vorbereiten; Mails/Posts/Buchungen = Owner (TEAM.md / AGENTS.md).\n"),
     ]
     return "\n".join(parts)
 
 
-def gen_vitaltrainer(root: Path) -> str:
-    research = list_names(root / "docs" / "research", "*.md")
-    skills = list_names(root / ".skills")
-    offers = list_names(root / "templates" / "angebote")
-    stub = exists(root / "docs" / "FIRE-BLUEPRINT-STUB.md")
-    timing = [n for n in research if "taktik-timing" in n or "b2b" in n]
-    focus = HOME / "business" / "FOCUS_MAP_2026_11-12_Business.md"
+def gen_vitaltrainer(b: dict, extra: dict[str, dict | None]) -> str:
+    d = b["data"]
+    research = d.get("research", [])
+    timing = d.get("timing", [])
+    biz = extra.get("business")
+    focus_names, focus_hits = [], []
+    if biz:
+        focus_names = biz["data"].get("focus", [])
+        focus_hits = biz["data"].get("focus_map_hits", [])
+    focus_label = focus_names[0] if focus_names else "FOCUS_MAP (business Vault)"
     parts = [
         section(
             "1. Offers",
-            md_list(offers or ["templates/angebote fehlt"])
-            + f"- Fire Blueprint Stub: {'ja' if stub else 'fehlt'}\n",
+            md_list(d.get("offers", []) or ["templates/angebote fehlt"])
+            + f"- Fire Blueprint Stub: {'ja' if d.get('fire_stub') else 'fehlt'}\n",
         ),
         section("2. Research-Inbox", md_list(research)),
         section(
             "3. B2B-Direkt + Timing",
             "- Kanal: Direkt-Werkvertrag, eigene Rechnung (keine Agentur).\n"
             + md_list([f"Timing/B2B-Docs: {', '.join(timing) or 'fehlt'}"])
-            + (
-                md_list(
-                    grep_file(
-                        root / "docs" / "research" / timing[0],
-                        r"Kurzfazit|Hauptfenster|Q4|Januar",
-                        6,
-                    )
-                )
-                if timing
-                else ""
-            ),
+            + (md_list(d.get("timing_hits", [])) if timing else ""),
         ),
-        section("4. Skills", md_list(skills)),
+        section("4. Skills", md_list(d.get("skills", []))),
         section(
             "5. Website / CI",
-            "- web-pipeline Skill: "
-            + ("ja" if (root / ".skills" / "vitaltrainer-web-pipeline").exists() else "fehlt")
+            "- web-pipeline Skill: " + ("ja" if d.get("web_pipeline") else "fehlt")
             + "\n- Firebase-Repo-Health: fehlt (lokal nicht abgefragt)\n",
         ),
         section(
             "6. Focus-Map-Bridge",
-            f"- `{focus}`: {'lesbar' if exists(focus) else 'fehlt'}\n"
-            + md_list(grep_file(focus, r"Kern-Avatarin|Workshop|Audit", 5)),
+            f"- `{focus_label}` (business Vault Bundle): {'lesbar' if biz and focus_names else 'fehlt'}\n"
+            + md_list(focus_hits),
         ),
     ]
     return "\n".join(parts)
 
 
-def gen_creator(root: Path) -> str:
-    skill = root / ".skills" / "build-in-public" / "SKILL.md"
-    bip = grep_file(skill, r"Beachhead|Influencer|40\+|Substance")
-    content_root = root / "projects" / "content"
-    kws = list_names(content_root) if exists(content_root) else []
-    docs = [n for n in ("CONTENT_STRATEGY.md", "SOCIAL_MEDIA.md", "PATREON.md") if exists(root / "docs" / n)]
-    log = git_log(root, 8)
-    elim = grep_file(skill, r"FaDaRo|Elimin|dating|Hustle|Influencer-Kopie")
+def gen_creator(b: dict, extra: dict[str, dict | None]) -> str:
+    d = b["data"]
+    bip = d.get("bip_hits", [])
+    elim = d.get("elim_hits", [])
+    kws = d.get("content_kw", [])
+    docs = d.get("docs_spine", [])
+    log = b.get("log", [])
     parts = [
         section("1. Avatarin / BIP", md_list(bip or ["Skill-Treffer fehlt"])),
         section("2. Content-KW", md_list(kws) if kws else "- `projects/content/`: keine KW-Ordner (fehlt)\n"),
-        section("3. Docs-Spine", md_list([f"docs/{d}" for d in docs] or ["fehlt"])),
+        section("3. Docs-Spine", md_list([f"docs/{x}" for x in docs] or ["fehlt"])),
         section("4. Ship-Log", md_list(log)),
         section("5. Eliminations", md_list(elim or ["keine Treffer im Skill — Regeln trotzdem in AGENTS.md"])),
     ]
     return "\n".join(parts)
 
 
-def gen_business(root: Path) -> str:
-    focus = [n for n in list_names(root, "FOCUS_MAP*.md")]
-    frame_dirs = list_names(root / "Frame") if exists(root / "Frame") else []
-    # broken symlink sample
-    broken = []
-    for p in root.iterdir() if exists(root) else []:
-        if p.is_symlink() and not p.exists():
-            broken.append(str(p.name))
-    fristen = []
-    # bewusst flach: nur wenige Top-Ordner, kein volles Vault-Crawl
-    scan_dirs = [root]
-    for sub in ("Bewerbungen", "Schulsportcamps", "Windsurfen", "Frame", "Focus"):
-        p = root / sub
-        if p.is_dir():
-            scan_dirs.append(p)
-    for base in scan_dirs:
-        for md in base.glob("**/*.md"):
-            if len(md.parts) - len(root.parts) > 4:
-                continue
-            try:
-                text = md.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if re.search(r"frist:", text, re.I):
-                fristen.append(str(md.relative_to(root))[:80])
-                if len(fristen) >= 10:
-                    break
-        if len(fristen) >= 10:
-            break
+def gen_business(b: dict, extra: dict[str, dict | None]) -> str:
+    d = b["data"]
+    frame_dirs = d.get("frame_dirs", [])
+    broken = d.get("broken", [])
     parts = [
-        section("1. Focus Map", md_list(focus)),
+        section("1. Focus Map", md_list(d.get("focus", []))),
         section("2. Frame", md_list(frame_dirs) if frame_dirs else "- `Frame/`: fehlt\n"),
         section("3. Vault-Links", f"- Broken top-level symlinks: {len(broken)}\n" + md_list(broken)),
-        section("4. Fristen (`frist:`)", md_list(fristen)),
-        section("5. Git-Drift", f"```\n{git_sb(root)}\n```\n\nSHA `{git_sha(root)}`\n"),
+        section("4. Fristen (`frist:`)", md_list(d.get("fristen", []))),
+        section("5. Git-Drift", git_block(b)),
     ]
     return "\n".join(parts)
 
 
-def gen_vitalos(root: Path) -> str:
-    mods = []
-    gitmodules = root / ".gitmodules"
-    if exists(gitmodules):
-        names = re.findall(r"path\s*=\s*(\S+)", gitmodules.read_text(encoding="utf-8", errors="replace"))
-        for path in names[:20]:
-            p = root / path
-            sha = git_sha(p) if exists(p) else "fehlt"
-            mods.append(f"{path}: `{sha}`")
-    store_hits = []
-    for p in (root / "docs").glob("*.md") if exists(root / "docs") else []:
-        if re.search(r"store|play|privacy|legal", p.name, re.I):
-            store_hits.append(p.name)
-    portal = exists(root / "portal" / "index.html") or exists(root / "docs" / "DEV-DASHBOARD.md")
-    vos_org = HOME / ".vos" / "org"
-    if not exists(vos_org):
-        vos_org = HOME / "vos" / "org"
-    log = git_log(root, 10)
+def gen_vitalos(b: dict, extra: dict[str, dict | None]) -> str:
+    d = b["data"]
+    org = extra.get("vosorg")
+    od = org["data"] if org else {}
+    log = b.get("log", [])
     parts = [
-        section("1. Submodule-Pins (Kurz)", md_list(mods)),
-        section("2. Store / Legal Docs", md_list(store_hits)),
+        section("1. Submodule-Pins (Kurz)", md_list(d.get("gitmodules", []))),
+        section("2. Store / Legal Docs", md_list(d.get("store_docs", []))),
         section(
             "3. CI-Routing",
             "- Offene CI-Failure-Issues: fehlt (kein `gh` im Generator-Default)\n"
@@ -312,15 +174,17 @@ def gen_vitalos(root: Path) -> str:
             "4. Org-Ritual",
             md_list(
                 [
-                    f"vos/org: {'ja' if exists(vos_org) else 'fehlt'}",
-                    f"OWNER-CONTRACT: {'ja' if exists(vos_org / 'OWNER-CONTRACT.md') else 'fehlt'}",
-                    f"LAGE.json: {'ja' if exists(vos_org / 'LAGE.json') else 'fehlt'}",
+                    f"vos/org: {'ja' if od.get('org_exists') else 'fehlt'}",
+                    f"OWNER-CONTRACT: {'ja' if od.get('owner_contract') else 'fehlt'}",
+                    f"LAGE.json: {'ja' if od.get('lage_json') else 'fehlt'}",
                 ]
-            ),
+            )
+            if org
+            else "- vosorg-Bundle: fehlt\n",
         ),
         section(
             "5. Portal-Inventar",
-            f"- Dev-Dashboard / vos-portal Surface: {'ja' if portal else 'fehlt'}\n"
+            f"- Dev-Dashboard / vos-portal Surface: {'ja' if d.get('portal') else 'fehlt'}\n"
             "- Living Boards Output: `nimmsel23/dashboards` `living-areas/boards/` (@engine)\n",
         ),
         section("6. Release-Train / Ship-Log", md_list(log)),
@@ -328,23 +192,22 @@ def gen_vitalos(root: Path) -> str:
     return "\n".join(parts)
 
 
-def gen_coach(root: Path) -> str:
-    log = git_log(root, 15)
+def gen_coach(b: dict, extra: dict[str, dict | None]) -> str:
+    d = b["data"]
+    log = b.get("log", [])
     scopes = {"auth": 0, "client": 0, "inspector": 0, "habit": 0, "insight": 0, "plan": 0, "test": 0, "ci": 0}
     for line in log:
         low = line.lower()
         for k in list(scopes):
             if k in low:
                 scopes[k] += 1
-    results = root / "RESULTS.md"
-    open_acc = grep_file(results, r"remaining|offen|TODO|Acceptance|preview", 8) if exists(results) else []
     parts = [
         section("1. Auth & access (recent log hits)", f"- auth-ish commits in last 15: **{scopes['auth']}**\n" + md_list(log[:5])),
         section("2. Client scope", f"- client/habit/insight hits: **{scopes['client'] + scopes['habit'] + scopes['insight']}**\n"),
         section("3. Inspector / notes", f"- inspector hits: **{scopes['inspector']}**\n"),
         section("4. Plan integration", f"- plan hits: **{scopes['plan']}**\n"),
         section("5. CI gate", f"- test/ci hits: **{scopes['test'] + scopes['ci']}**\n"),
-        section("6. Open acceptance (RESULTS.md)", md_list(open_acc)),
+        section("6. Open acceptance (RESULTS.md)", md_list(d.get("results_hits", []))),
         section(
             "7. Runtime-Hinweis",
             "- coach-api typisch `:9150` (Funnel) — Status hier nicht gescraped\n"
@@ -364,17 +227,31 @@ GENERATORS = {
 }
 
 
-def write_board(area: dict) -> Path:
-    root: Path = area["root"]
+def load_config() -> dict:
+    return json.loads(CONFIG.read_text(encoding="utf-8"))
+
+
+def write_board(area: dict, cfg: dict) -> Path:
+    source_id = area["source"]
+    b = load_bundle(source_id)
+    extra = {aid: load_bundle(aid) for aid in area.get("also", [])}
     gen = GENERATORS[area["id"]]
-    body = gen(root) if exists(root) else section("Hinweis", f"- Repo-Pfad `{root}` fehlt auf diesem Host.\n")
-    sha = git_sha(root) if exists(root) else "fehlt"
+    if b is None:
+        body = bundle_missing_note(source_id)
+        sha, gen_at = "fehlt", "—"
+    else:
+        body = gen(b, extra)
+        sha = b.get("sha") or "fehlt"
+        gen_at = b.get("generated_at") or "—"
+    src_repo = next((s["repo"] for s in cfg["sources"] if s["id"] == source_id), "?")
     header = (
         f"# Dashboard — {area['title']}\n\n"
         f"Generated: {now_iso()} · SHA: `{sha}` · Issue: "
         f"[#{area['issue']}](https://github.com/nimmsel23/vitalos/issues/{area['issue']}) · "
-        f"Repo: `{area['repo']}`\n\n"
-        f"Refresh: `living-areas/gen-boards.py` in `nimmsel23/dashboards` @ `engine`.\n\n"
+        f"Repo: `{src_repo}`\n\n"
+        f"Evidence: Bundle `{source_id}`, erzeugt {gen_at} "
+        f"(Branch `dashboard` im Quell-Repo via `.github/workflows/area-evidence.yml`).\n\n"
+        f"Refresh: `living-areas/pull-evidence.py` + `living-areas/gen-boards.py` in `nimmsel23/dashboards` @ `engine`.\n\n"
         f"---\n\n"
     )
     BOARDS_DIR.mkdir(parents=True, exist_ok=True)
@@ -383,12 +260,13 @@ def write_board(area: dict) -> Path:
     return out
 
 
-def update_boards_index(written: list[dict]) -> None:
+def update_boards_index(written: list[dict], cfg: dict) -> None:
     rows = []
     for a in written:
+        src_repo = next((s["repo"] for s in cfg["sources"] if s["id"] == a["source"]), "?")
         rows.append(
             f"| {a['title']} | [#{a['issue']}](https://github.com/nimmsel23/vitalos/issues/{a['issue']}) | "
-            f"`{a['repo']}` | generiert (`boards/{a['id']}.md`) |"
+            f"`{src_repo}` | generiert (`boards/{a['id']}.md`) |"
         )
     text = f"""# Living Area Boards
 
@@ -408,11 +286,22 @@ Zuletzt generiert: {now_iso()}
 | --- | --- | --- | --- |
 {chr(10).join(rows)}
 
+## Pipeline (Publisher-Pattern)
+
+| Schritt | Wer | Was |
+| --- | --- | --- |
+| Sammeln | `engine/area-evidence.py` im jeweiligen Repo (workflow_call via `dashboards/.github/workflows/area-evidence.yml@engine`) | Belege → `area-evidence.json` auf Branch `dashboard` |
+| Ziehen | `living-areas/pull-evidence.py` (Mo 05:25 UTC) | Bundles → `living-areas/bundles/<id>.json` via GitHub-API, kein Klonen |
+| Rendern | `living-areas/gen-boards.py` | Bundles → `boards/<id>.md` + `BOARDS.md` |
+| Konfig | `living-areas/repos.json` | Quellen (`owner/repo`, Branch), Boards, Issue-Links |
+
 ## Generierte Dateien
 
 | Datei | Zweck |
 | --- | --- |
 | `boards/<id>.md` | Area-Dashboard (Evidence) |
+| `repos.json` | Quellen-/Board-Registry (Umzug = nur `repo`-Felder ändern) |
+| `pull-evidence.py` | Bundle-Konsument (API, kein Klonen) |
 | `gen-boards.py` | Generator |
 | `.github/workflows/living-areas.yml` | Mo-Refresh + manuell |
 
@@ -428,27 +317,36 @@ Zuletzt generiert: {now_iso()}
 
 - Evidence oder „fehlt“ — keine geschätzten KPIs
 - Keine Klienten-PII / Secrets
-- Refresh: `python3 living-areas/gen-boards.py`
+- Refresh: `python3 living-areas/pull-evidence.py && python3 living-areas/gen-boards.py`
 """
     BOARDS_INDEX.write_text(text, encoding="utf-8")
 
 
-def check_stale() -> int:
-    """Rough staleness: board older than its area root HEAD file or missing."""
+def parse_ts(s: str) -> dt.datetime | None:
+    try:
+        return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+
+
+def check_stale(cfg: dict) -> int:
+    """Stale = Board fehlt oder älter als das Evidence-Bundle."""
     stale = 0
-    for a in AREAS:
+    for a in cfg["areas"]:
         out = BOARDS_DIR / f"{a['id']}.md"
-        root = a["root"]
+        b = load_bundle(a["source"])
         if not out.exists():
             print(f"STALE missing {out}")
             stale += 1
             continue
-        head = root / ".git" / "HEAD"
-        if exists(head) and out.stat().st_mtime + 1 < head.stat().st_mtime:
-            # only flag if HEAD newer by >1s and board older than 1h after HEAD change — soft
-            if out.stat().st_mtime < head.stat().st_mtime:
-                print(f"STALE {a['id']}: board older than git HEAD")
-                stale += 1
+        if b is None:
+            print(f"STALE {a['id']}: Bundle {a['source']} fehlt")
+            stale += 1
+            continue
+        gen_at = parse_ts(b.get("generated_at", ""))
+        if gen_at and out.stat().st_mtime + 1 < gen_at.timestamp():
+            print(f"STALE {a['id']}: board older than bundle generated_at")
+            stale += 1
     return 1 if stale else 0
 
 
@@ -456,16 +354,17 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
+    cfg = load_config()
     if args.check:
-        return check_stale()
+        return check_stale(cfg)
 
     written = []
-    for a in AREAS:
-        path = write_board(a)
-        print(f"wrote {path.relative_to(COORD)}")
+    for a in cfg["areas"]:
+        path = write_board(a, cfg)
+        print(f"wrote {path.relative_to(ROOT)}")
         written.append(a)
-    update_boards_index(written)
-    print(f"wrote {BOARDS_INDEX.relative_to(COORD)}")
+    update_boards_index(written, cfg)
+    print(f"wrote {BOARDS_INDEX.relative_to(ROOT)}")
     return 0
 
 
