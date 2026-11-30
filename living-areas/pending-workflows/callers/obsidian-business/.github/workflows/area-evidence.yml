@@ -1,0 +1,12 @@
+name: Area Evidence
+on:
+  schedule:
+    - cron: "09 5 * * 1"
+  workflow_dispatch:
+jobs:
+  evidence:
+    uses: nimmsel23/dashboards/.github/workflows/area-evidence.yml@engine
+    with:
+      area: business
+      branch: master
+    secrets: inherit
