@@ -1,0 +1,30 @@
+name: PM app profiles
+on:
+  push:
+    branches: [main]
+    paths: ['pm/Apps/*.md', 'pm/prod-*/README.md', 'pm/dashboard/cloud/**', '.github/workflows/pm-apps.yml']
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: pm-app-profiles
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: endsWith(github.repository, '/vos') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: python -m pip install --quiet google-auth requests
+      - name: Verify Firebase configuration and synchronize profiles
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_VITALOS_PROD }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python pm/dashboard/cloud/deploy.py
+          python pm/dashboard/cloud/sync.py
