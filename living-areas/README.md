@@ -7,21 +7,32 @@ hier im Repo `nimmsel23/dashboards`, Branch **`engine`**.
 Das ist **nicht** die Dev-Repo-Engine (`engine/*.py` → Pages je Repo) und **nicht**
 die vos-Zentrale (Rollen-Dashboards).
 
+Seit 2026-11-30 Publisher-Pattern: Kein Klonen der Sibling-Repos mehr.
+Jedes Quell-Repo publiziert sein Evidence selbst (wiederverwendbarer Workflow
+`nimmsel23/dashboards/.github/workflows/area-evidence.yml@engine`, Caller je Repo
+unter dessen `.github/workflows/area-evidence.yml`) und schreibt
+`area-evidence.json` auf den eigenen Branch `dashboard`. Der Konsument zieht
+nur diese Dateien via GitHub-API.
+
 ## Lokal
 
 ```sh
 cd ~/dev/dashboards-engine   # oder Clone von nimmsel23/dashboards @ engine
-python3 living-areas/gen-boards.py
+python3 living-areas/pull-evidence.py   # Bundles → living-areas/bundles/ (GH_TOKEN optional)
+python3 living-areas/gen-boards.py     # Bundles → boards/*.md + BOARDS.md
 ```
 
-Sibling-Pfade defaulten auf `$HOME/{workspace,vitaltrainer,creator,business}`,
-`$HOME/vitalos`, `$HOME/dev/coach-dev`. Override: `BOARDS_HOME`, `VITALOS_ROOT`.
+Keine Sibling-Pfade, kein `BOARDS_HOME`/`VITALOS_ROOT` mehr. Quellen (Repo,
+Branch, Board-Zuordnung, Issue-Links) stehen zentral in
+[`repos.json`](repos.json) — beim Umzug eines Repos nur das `repo`-Feld ändern.
 
 ## CI
 
 Workflow: [`.github/workflows/living-areas.yml`](../.github/workflows/living-areas.yml)
-(Mo 05:15 UTC + `workflow_dispatch`). Braucht Repo-Secret **`SYNC_TOKEN`**
-(gleicher PAT wie früher in `vitalos`) zum Klonen der privaten Sibling-Repos.
+(Mo 05:25 UTC + `workflow_dispatch`, nach den Publisher-Läufen :03–:15).
+Repo-Secret **`SYNC_TOKEN`** weiter nötig, aber nur noch für `pull-evidence.py`
+(private Sibling-Repos lesen) — es wird nichts geklont und nichts in den
+Sibling-Repos geschrieben.
 
 ## Output
 
@@ -29,4 +40,10 @@ Workflow: [`.github/workflows/living-areas.yml`](../.github/workflows/living-are
 | --- | --- |
 | `boards/*.md` | generierte Area-Boards |
 | `BOARDS.md` | Index |
-| `gen-boards.py` | Generator |
+| `bundles/*.json` | gezogene Evidence-Bundles (Artefakt, regenerierbar) |
+| `repos.json` | Quellen-/Board-Registry |
+| `pull-evidence.py` | Bundle-Konsument (API) |
+| `gen-boards.py` | Generator (Bundle → Board) |
+
+Fehlende Bundles sind unkritisch: Das Board zeigt dann `fehlt` inkl. Hinweis
+auf den Publisher-Workflow statt abzubrechen.
