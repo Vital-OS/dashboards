@@ -14,7 +14,7 @@ if (headings.length === keys.length) {
  });
  document.querySelector('nav.local')?.replaceWith(nav);document.querySelector('.workspace-link')?.setAttribute('hidden','');
  const boards=new Map();
- for(const {key,panel} of sections){for(const link of panel.querySelectorAll('a')){const url=new URL(link.href);if(url.origin==='https://nimmsel23.github.io'&&/^\/(?:dashboards\/[a-z0-9-]+|[a-z0-9]+-dev)\/$/.test(url.pathname)){boards.set('#'+key+'/board'+url.pathname,url.href);link.removeAttribute('target');}}}
+ for(const {key,panel} of sections){for(const link of panel.querySelectorAll('a')){const url=new URL(link.href);if(['https://nimmsel23.github.io','https://vital-os.github.io'].includes(url.origin)&&/^\/(?:dashboards\/[a-z0-9-]+|[a-z0-9]+-dev)\/$/.test(url.pathname)){boards.set('#'+key+'/board'+url.pathname,url.href);link.removeAttribute('target');}}}
  function render(){const legacy=boards.get(location.hash);if(legacy){location.replace(legacy);return;}const key=location.hash.slice(1).split('/')[0],current=sections.find(s=>s.key===key)||sections[0];for(const s of sections){s.panel.hidden=s!==current;if(s===current)s.link.setAttribute('aria-current','page');else s.link.removeAttribute('aria-current');}}
  window.addEventListener('hashchange',render);render();
 }
