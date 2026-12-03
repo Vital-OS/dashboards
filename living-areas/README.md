@@ -34,6 +34,17 @@ Repo-Secret **`SYNC_TOKEN`** weiter nötig, aber nur noch für `pull-evidence.py
 (private Sibling-Repos lesen) — es wird nichts geklont und nichts in den
 Sibling-Repos geschrieben.
 
+## HTML-Ansicht (privat, Vercel-Preview)
+
+```sh
+python3 living-areas/render-html.py          # -> living-areas/site/ (nur Standardbibliothek, nicht eingecheckt)
+living-areas/deploy-preview.sh               # rendert und legt einen Preview auf vitalos-development an
+```
+
+Der Preview liegt hinter Vercel-SSO (nur eingeloggte Teammitglieder), nie Production und nie `gh-pages`;
+`deploy-preview.sh` verweigert `--prod`. Vercel-Hobby erlaubt 100 Deployments pro Tag, bei Überschreitung
+meldet die CLI „Resource is limited - try again in 1 day“.
+
 ## Output
 
 | Pfad | Zweck |

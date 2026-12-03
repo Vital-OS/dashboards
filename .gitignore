@@ -1,3 +1,6 @@
 __pycache__/
 *.py[cod]
 *.bak
+
+# Living-Boards: gerenderte Seite
+living-areas/site/
