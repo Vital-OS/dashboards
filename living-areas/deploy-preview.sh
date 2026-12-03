@@ -13,7 +13,12 @@ PROJECT_ID="prj_O8VzlvYAAGczQgAtWzeL7zeXzGbT"   # vitalos-development
 python3 -I "$HERE/render-html.py"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-cp -r "$HERE/site/." "$tmp/"
+# Das Projekt hat Root Directory development/source (Vite, Ausgabe dist). Statische Seite dort ablegen und
+# Framework/Build per vercel.json überschreiben (kein Build, Ausgabe = Ordner selbst).
+ROOT_DIR="development/source"
+mkdir -p "$tmp/$ROOT_DIR"
+cp -r "$HERE/site/." "$tmp/$ROOT_DIR/"
+printf '{"framework":null,"buildCommand":"","installCommand":"","outputDirectory":"."}\n' > "$tmp/$ROOT_DIR/vercel.json"
 mkdir -p "$tmp/.vercel"
 printf '{"orgId":"%s","projectId":"%s"}\n' "$TEAM_ID" "$PROJECT_ID" > "$tmp/.vercel/project.json"
 cd "$tmp"
