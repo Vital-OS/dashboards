@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rendert evidence.json + assessment.json (+ deep.md) → index.html + dashboard.json.
+"""Rendert evidence.json + assessment.json (+ inventory.md) → index.html + dashboard.json.
 
 Statisches, eigenständiges HTML (kein Build, keine externen Assets).
 Formensprache angelehnt an das VitalOS-CEO-Dashboard (olive/lime, Sidebar, Karten).
@@ -313,7 +313,8 @@ def changelog_html(cl: dict | None) -> str:
             f'ohne Merge-, Bot-, Chore-, Docs- und CI-Commits · Stand {e(absdate(cl.get("generated_at")))}</p></aside>')
 
 
-def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict | None = None) -> str:
+def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict | None = None,
+           inventory_meta: dict | None = None) -> str:
     meta, br = ev["meta"], ev.get("branches", {})
     name = meta["name"]
     main = br.get("main") or "master"
@@ -394,9 +395,25 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
     ip_html = "".join(ip_row(p, "pr") for p in pulls[:10]) + "".join(ip_row(i, "issue") for i in issues[:15])
     ip_html = ip_html or '<li><span class="empty">Keine offenen Issues oder PRs.</span></li>'
 
-    # Tiefenanalyse
-    deep_html = (f'<div class="deep">{md(deep)}</div>' if deep.strip()
-                 else '<p class="empty">Noch keine Tiefenanalyse. Sie läuft montags (Claude), sobald das Secret CLAUDE_CODE_OAUTH_TOKEN gesetzt ist.</p>')
+    # App-Funktionsinventur. Alte deep.md bleibt bis zur ersten Inventur sichtbar.
+    inventory_meta = inventory_meta or {}
+    inventory_status = inventory_meta.get("status", "never")
+    last_inventory = inventory_meta.get("last_success_at") or deep_at
+    inventory_note = ""
+    if inventory_status == "missing_secret":
+        inventory_note = '<p class="empty">Diese geplante Aktualisierung wurde übersprungen: CLAUDE_CODE_OAUTH_TOKEN war im Workflow nicht verfügbar.</p>'
+    elif inventory_status == "failed":
+        inventory_note = '<p class="empty">Die Aktualisierung ist fehlgeschlagen. Die letzte erfolgreiche Inventur bleibt unten erhalten.</p>'
+    elif inventory_status == "skipped":
+        inventory_note = '<p class="empty">Die geplante Aktualisierung wurde übersprungen. Die letzte erfolgreiche Inventur bleibt unten erhalten.</p>'
+    elif inventory_status == "not_scheduled":
+        inventory_note = '<p class="empty">Keine Aktualisierung in diesem Lauf geplant. Die Inventur bleibt erhalten.</p>'
+    if last_inventory:
+        inventory_note += f'<p class="empty">Letzter Erfolg: {e(absdate(last_inventory))} · Commit <code>{e(inventory_meta.get("last_success_sha") or "unbekannt")}</code></p>'
+    if inventory_meta.get("attempted_at"):
+        inventory_note += f'<p class="empty">Letzter Aktualisierungsversuch: {e(absdate(inventory_meta["attempted_at"]))}</p>'
+    inventory_html = (inventory_note + f'<div class="deep">{md(deep)}</div>' if deep.strip()
+                      else inventory_note + '<p class="empty">Noch keine App-Funktionsinventur gespeichert.</p>')
 
     # Links
     links = [("github", "Repository", gh), ("issue", "Issues", f"{gh}/issues"), ("pulse", "Actions", f"{gh}/actions")]
@@ -416,7 +433,7 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
     nav = [("overview", "pulse", "Übersicht", ""), ("lage", "brain", "Lage", str(len(findings)) if findings else ""),
            ("ci", "check", "CI", str(len(red_wf)) if red_wf else ""), ("commits", "commit", "Commits", ""),
            ("issues", "issue", "Issues & PRs", str(len(issues) + len(pulls)) if issues or pulls else ""),
-           ("deep", "spark", "Tiefenanalyse", ""), ("links", "doc", "Docs & Links", "")]
+           ("features", "spark", "Funktionsinventur", ""), ("links", "doc", "Docs & Links", "")]
     nav_html = "".join(f'<a href="#{a}">{icon(i)}{e(t)}' + (f'<span class="count">{e(c)}</span>' if c else "") + "</a>"
                        for a, i, t, c in nav)
 
@@ -461,7 +478,7 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
       <div class="panel"><div class="panel-head"><div><h2>Aktivität</h2><p>Commits pro Tag, 21 Tage</p></div>{icon("pulse")}</div><div class="panel-body">{activity_svg(act)}<div class="legend"><span>{e(act[0]["day"] if act else "")}</span><span>{act_sum} gesamt</span><span>heute</span></div></div></div>
     </div>
     <div class="panel" id="issues"><div class="panel-head"><div><h2>Issues &amp; Pull Requests</h2><p>offen</p></div>{icon("issue")}</div><div class="panel-body"><ul class="list">{ip_html}</ul></div></div>
-    <div class="panel" id="deep"><div class="panel-head"><div><h2>Tiefenanalyse</h2><p>Wöchentlich, agentisch (Claude) · {e(absdate(deep_at)) if deep_at else "noch nie"}</p></div>{icon("spark")}</div><div class="panel-body">{deep_html}</div></div>
+    <div class="panel" id="features"><div class="panel-head"><div><h2>App-Funktionsinventur</h2><p>Aus den Views, Routen und dem Code · {e(absdate(last_inventory) if last_inventory else "noch nie")}</p></div>{icon("spark")}</div><div class="panel-body">{inventory_html}</div></div>
     <div class="grid" id="links">
       <div class="panel"><div class="panel-head"><div><h2>Links</h2><p>Repo, Live, Apps</p></div>{icon("globe")}</div><div class="panel-body"><div class="links">{links_html}</div></div></div>
       <div class="panel"><div class="panel-head"><div><h2>Docs</h2><p>docs/*.md auf {e(branch_ref)}</p></div>{icon("doc")}</div><div class="panel-body"><ul class="list">{docs_html}</ul></div></div>
@@ -491,19 +508,26 @@ def main() -> int:
     asm = json.loads(Path(a.assessment).read_text())
     state, out = Path(a.state), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    deep = (state / "deep.md").read_text(encoding="utf-8") if (state / "deep.md").is_file() else ""
+    inventory_path = state / "inventory.md"
+    legacy_deep_path = state / "deep.md"
+    deep = inventory_path.read_text(encoding="utf-8") if inventory_path.is_file() else (
+        legacy_deep_path.read_text(encoding="utf-8") if legacy_deep_path.is_file() else "")
     deep_at = None
     if (state / "deep.meta.json").is_file():
         deep_at = json.loads((state / "deep.meta.json").read_text()).get("at")
+    inventory_meta = {}
+    if (state / "inventory.meta.json").is_file():
+        inventory_meta = json.loads((state / "inventory.meta.json").read_text())
     changelog = None
     if a.changelog and Path(a.changelog).is_file():
         try:
             changelog = json.loads(Path(a.changelog).read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             changelog = None
-    (out / "index.html").write_text(render(ev, asm, deep, deep_at, changelog), encoding="utf-8")
+    (out / "index.html").write_text(render(ev, asm, deep, deep_at, changelog, inventory_meta), encoding="utf-8")
     ev_slim = {k: v for k, v in ev.items() if k != "docs"}
-    (out / "dashboard.json").write_text(json.dumps({"evidence": ev_slim, "assessment": asm}, ensure_ascii=False, indent=1))
+    (out / "dashboard.json").write_text(json.dumps({"evidence": ev_slim, "assessment": asm,
+                                                     "inventory": inventory_meta}, ensure_ascii=False, indent=1))
     print(f"rendered {out / 'index.html'}")
     return 0
 

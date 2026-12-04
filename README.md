@@ -16,10 +16,27 @@ siehe [`living-areas/`](living-areas/README.md) + Workflow `living-areas.yml`.
 | Changelog | `engine/changelog.py` | Produkt-Commits des **aufrufenden** Dev-Repos (`GITHUB_REPOSITORY`), nicht fest vitalos |
 | Ampel | `engine/assess.py` (Regeln) | rot = CI auf dev/master rot (≤14 Tage) oder dev/master divergiert · gelb = Promotion hängt >24 h, PR >7 Tage |
 | Lagebild | Gemini (`GEMINI_API_KEY`), jeder Lauf | Headline, Lage, Auffälligkeiten, ≤3 nächste Schritte, offene Owner-Fragen — nur aus Evidenz |
-| Tiefenanalyse | Claude Code Action (`CLAUDE_CODE_OAUTH_TOKEN`), montags | agentisch: prüft Code/Docs selbst, schreibt `deep.md` mit Belegen |
+| App-Funktionsinventur | Claude Code Action (`CLAUDE_CODE_OAUTH_TOKEN`), montags | prüft konfigurierte Views/Routes und schreibt `inventory.md` mit Belegen |
 | Lage-Issue | `engine/issue.py` | genau ein Issue (Label `dashboard`), öffnet nur bei Regel-Rot, schließt sich bei Grün/Gelb |
-| Zustand | Branch `dashboard` im Ziel-Repo | `index.html`, `dashboard.json`, `deep.md` — Gedächtnis für den nächsten Lauf |
+| Zustand | Branch `dashboard` im Ziel-Repo | `index.html`, `dashboard.json`, `inventory.md`, `inventory.meta.json` — Gedächtnis für den nächsten Lauf |
 | Pages | Jekyll über `docs/` + Dashboard als `/index.html` | eine vorhandene docs-Startseite wandert nach `/docs.html` |
+
+## App-Funktionsinventur
+
+Dev-Repos können `.dashboard/inventory.yml` bereitstellen. Darin stehen App-Name,
+Quellwurzeln, Navigation/Router und bekannte Views/Einstiege. Die montägliche
+Claude-Aktualisierung prüft diese Hinweise gegen den aktiven Code und speichert
+`inventory.md` samt `inventory.meta.json` dauerhaft im `dashboard`-Zweig. Die
+Dashboard-Seite zeigt die letzte erfolgreiche Inventur auch dann weiter, wenn
+ein späterer Lauf übersprungen wird oder fehlschlägt. Der Bericht muss
+Navigation/Routes mit existierenden Views abgleichen; eine vorhandene Datei
+allein ist kein Beleg für eine erreichbare Funktion.
+Aus der Inventur werden keine Feature-Issues automatisch angelegt oder geändert;
+der Bericht ist zunächst eine lesbare Bestandsaufnahme im Dashboard.
+
+Aufrufer müssen `CLAUDE_CODE_OAUTH_TOKEN` und `GEMINI_API_KEY` explizit in den
+reusable workflow übergeben. Workflow-Logs zeigen nur, ob die Zugangsdaten
+verfügbar sind; Werte dürfen nicht ausgegeben werden.
 
 Die KI löst nie Alarm aus — Ampel und Issue kommen nur aus Regeln.
 `dev`/`master` werden nie beschrieben (würde die Auto-Promotion blockieren).
@@ -30,7 +47,7 @@ Die KI löst nie Alarm aus — Ampel und Issue kommen nur aus Regeln.
 2. Pages-Quelle auf „GitHub Actions“: `gh api -X POST repos/nimmsel23/<repo>/pages -f build_type=workflow`
    (bestehende Seite: `-X PUT`).
 3. Environment `github-pages`: Branches `dev` und `master` erlauben.
-4. Secrets: `GEMINI_API_KEY` (Pflicht für Lagebild), `CLAUDE_CODE_OAUTH_TOKEN` (optional, Tiefenanalyse;
+4. Secrets: `GEMINI_API_KEY` (für Lagebild), `CLAUDE_CODE_OAUTH_TOKEN` (optional, Funktionsinventur;
    erzeugen mit `claude setup-token`).
 
 Lokal testen (im Ziel-Repo):

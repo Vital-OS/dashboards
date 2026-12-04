@@ -24,6 +24,13 @@ on:
         description: Arbeits-Branch (Inhalt von docs/ und Commits). Daniel 23.11. - immer master.
         type: string
         default: master
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: OAuth-Token für die Code-Inventur
+        required: false
+      GEMINI_API_KEY:
+        description: API-Key für das tägliche Lagebild
+        required: false
 
 jobs:
   build:
@@ -86,8 +93,9 @@ jobs:
         working-directory: repo
         run: python3 ../engine-src/engine/collect.py --repo "$GITHUB_REPOSITORY" --out ../work/evidence.json
 
-      - name: Tiefenanalyse (Claude, wöchentlich)
+      - name: App-Funktionsinventur (Claude, wöchentlich)
         if: inputs.deep && env.HAS_CLAUDE == 'true'
+        id: inventory
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
         with:
@@ -97,38 +105,60 @@ jobs:
             --max-turns 60
             --allowedTools "Read,Glob,Grep,Write,Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git -C repo log:*),Bash(git -C repo show:*),Bash(git -C repo diff:*),Bash(gh run view:*),Bash(gh issue view:*),Bash(gh pr view:*)"
           prompt: |
-            Du bist der wöchentliche Tiefenanalyst für das Repo ${{ github.repository }} (VitalOS, Ein-Personen-Betrieb von Daniel).
-            Das Repo liegt in ./repo (Branch master), die gesammelte Evidenz in ./work/evidence.json,
-            die letzte Tiefenanalyse (falls vorhanden) in ./state/deep.md, die letzte Tages-Einschätzung in ./state/dashboard.json.
+            Du inventarisierst die tatsächlichen Funktionen der App ${{ github.repository }} anhand ihres Quellcodes.
+            Das Repo liegt unter ./repo; lies zuerst ./repo/.dashboard/inventory.yml für App-Name,
+            Quellwurzeln und Navigations-/Router-Einstiege. Falls diese Konfiguration fehlt, ermittle
+            die aktiven Einstiege aus Navigation, Router und Host-Integration und benenne die Lücke.
+            Nutze die letzte Inventur ./state/inventory.md als Verlauf und ./work/evidence.json nur
+            als Zusatzkontext. Prüfe jede View gegen Navigation/Routes/Host-Integration; eine vorhandene
+            Datei allein belegt keine erreichbare Funktion. Verfolge Daten-/Service-Verknüpfungen und
+            unterscheide Idee, Gerüst, halb fertig, benutzbar und verwaist nur mit konkreten Belegen.
 
-            Aufgabe: Prüfe die Lage selbst am Code und an den Docs (NEXT.md, TODO.md, ROADMAP.md, docs/), nicht nur an der Evidenz.
-            Verfolge Hypothesen: Stimmen Doku und Code überein? Was ist halb fertig? Wo liegt Risiko für Nutzer oder Deploy?
+            Schreibe ausschließlich ./work/inventory.md auf Deutsch, knapp und nützlich. Struktur:
+            ## App und Einstieg
+            ## Funktionen nach View
+            Tabelle: Bereich | Einstieg / Nutzeraufgabe | Stand | Was fehlt | Beleg
+            ## Nicht erreichbare oder unklare Views
+            ## Änderungen seit letzter Inventur (nur wenn ./state/inventory.md existiert)
+            Jede Zeile muss auf reale Datei-/Zeilenpfade im App-Repo verweisen. Erfinde keine Funktionen.
+            Schreibe nichts ins App-Repo, erstelle keine Issues/PRs/Kommentare und ändere nur ./work/inventory.md.
 
-            Ausbaustufen: Die Apps sind organisch gewachsen, Daniel hat vieles vergessen. Inventarisiere die Funktionsbereiche
-            (Views/Tabs, Routen, CLIs, Workflows, Skripte, Feature-Flags, Datenmodelle) und ordne jeden einer Stufe zu:
-            Idee (nur Doku/TODO) · Gerüst (Code da, nicht erreichbar/verdrahtet) · halb fertig (erreichbar, Lücken) ·
-            benutzbar · verwaist (fertig, aber nicht mehr verlinkt/genutzt oder seit Monaten unberührt).
-            Nutze dafür auch die lange Historie (git log über Monate, Datei-Alter) und vergleiche Navigation/Router mit vorhandenen Views.
-            Ziel: Daniel soll wiederfinden, was es gibt, und sehen, welcher kleine Schritt etwas Halbes nutzbar macht.
-
-            Schreibe das Ergebnis NUR nach ./work/deep.md (Deutsch, sachlich-knapp, max. 750 Wörter) mit genau diesen Abschnitten:
-            ## Wo das Repo steht
-            ## Risiken
-            ## Widersprüche Doku ↔ Code
-            ## Ausbaustufen               (Tabelle: Bereich | Stufe | Was fehlt zum nächsten Schritt | Beleg; max. 12 Zeilen, Halbes/Verwaistes zuerst; Spalte Stufe = genau EIN Wort der Skala, Unsicherheit in „Was fehlt“)
-            ## Vergessene Schätze         (höchstens 5: fertige oder fast fertige Dinge, die kaum jemand mehr kennt — mit Fundort)
-            ## Empfehlung für diese Woche   (höchstens 3 Punkte, Verb zuerst)
-            ## Seit letzter Woche          (nur wenn ./state/deep.md existiert)
-
-            Regeln: Jede Aussage mit Beleg (Datei:Zeile, Commit-Hash, Issue-Nummer oder Workflow-Lauf). Nichts erfinden — Unbekanntes weglassen.
-            Ändere nichts im Repo, erstelle keine Issues/PRs/Kommentare. Einzige Datei, die du schreibst: ./work/deep.md.
-
-      - name: Tiefenanalyse übernehmen
+      - name: Funktionsinventur übernehmen und Laufstatus festhalten
+        env:
+          DEEP_REQUESTED: ${{ inputs.deep }}
+          INVENTORY_OUTCOME: ${{ steps.inventory.outcome }}
         run: |
-          if [ -s work/deep.md ]; then
-            cp work/deep.md state/deep.md
-            printf '{"at":"%s","sha":"%s"}\n' "$(date -u +%FT%TZ)" "$(git -C repo rev-parse --short HEAD)" > state/deep.meta.json
-            echo "Tiefenanalyse aktualisiert."
+          mkdir -p state
+          if [ "$DEEP_REQUESTED" = "true" ] && [ "$HAS_CLAUDE" = "true" ] && [ "$INVENTORY_OUTCOME" = "success" ] && [ -s work/inventory.md ]; then
+            cp work/inventory.md state/inventory.md
+            python3 - <<'PY'
+          import datetime, json, pathlib, subprocess
+          path = pathlib.Path("state/inventory.meta.json")
+          previous = json.loads(path.read_text()) if path.exists() else {}
+          now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+          sha = subprocess.check_output(["git", "-C", "repo", "rev-parse", "--short", "HEAD"], text=True).strip()
+          previous.update(status="success", attempted_at=now, last_success_at=now,
+                          last_success_sha=sha, source_sha=sha)
+          path.write_text(json.dumps(previous, ensure_ascii=False))
+          PY
+            echo "App-Funktionsinventur aktualisiert."
+          elif [ "$DEEP_REQUESTED" = "true" ]; then
+            python3 - <<'PY'
+          import datetime, json, os, pathlib, subprocess
+          path = pathlib.Path("state/inventory.meta.json")
+          previous = json.loads(path.read_text()) if path.exists() else {}
+          now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+          sha = subprocess.check_output(["git", "-C", "repo", "rev-parse", "--short", "HEAD"], text=True).strip()
+          if os.environ.get("HAS_CLAUDE") != "true":
+              status = "missing_secret"
+          elif os.environ.get("INVENTORY_OUTCOME") in ("failure", "success"):
+              status = "failed"
+          else:
+              status = "skipped"
+          previous.update(status=status, attempted_at=now, source_sha=sha)
+          path.write_text(json.dumps(previous, ensure_ascii=False))
+          print(f"App-Funktionsinventur: {status}; letzte erfolgreiche Inventur: {previous.get('last_success_at') or 'keine'}.")
+          PY
           fi
 
       - name: Lage bewerten (Regeln + Gemini)
@@ -142,12 +172,6 @@ jobs:
 
       - name: Dashboard rendern
         run: python3 engine-src/engine/render.py --evidence work/evidence.json --assessment work/assessment.json --state state --out site-dash --changelog work/changelog.json
-
-      - name: Ausbaustufen-Issues pflegen
-        if: hashFiles('work/deep.md') != ''
-        run: |
-          url=$(python3 -c "import json;print(json.load(open('work/evidence.json'))['meta'].get('pages_url') or '')")
-          python3 engine-src/engine/ausbau.py --repo "$GITHUB_REPOSITORY" --deep work/deep.md --pages-url "$url"
 
       - name: Lage-Issue pflegen
         run: |
@@ -168,8 +192,11 @@ jobs:
           fi
           cd ../statewt
           cp ../site-dash/index.html ../site-dash/dashboard.json .
-          [ -f ../state/deep.md ] && cp ../state/deep.md ../state/deep.meta.json . || true
-          printf '# dashboard\n\nAutomatisch gepflegter Zustand des Living Dashboards (index.html, dashboard.json, deep.md).\nNicht von Hand bearbeiten. Engine: nimmsel23/dashboards@engine\n' > README.md
+          [ -f ../state/inventory.md ] && cp ../state/inventory.md . || true
+          [ -f ../state/inventory.meta.json ] && cp ../state/inventory.meta.json . || true
+          [ -f ../state/deep.md ] && cp ../state/deep.md . || true
+          [ -f ../state/deep.meta.json ] && cp ../state/deep.meta.json . || true
+          printf '# dashboard\n\nAutomatisch gepflegter Zustand des Living Dashboards (index.html, dashboard.json, inventory.md und inventory.meta.json).\nNicht von Hand bearbeiten. Engine: nimmsel23/dashboards@engine\n' > README.md
           git add -A
           git commit -q -m "dashboard: $(python3 -c "import json;a=json.load(open('dashboard.json'))['assessment'];print(a['status'], '-', ((a.get('ai') or {}).get('headline') or 'ohne KI'))")" || { echo "Keine Änderung."; exit 0; }
           git push -q origin dashboard
