@@ -165,6 +165,47 @@ def live_sites(root: Path) -> list[str]:
     return sorted(set(urls))
 
 
+def app_links(root: Path, repo: str, meta: dict, live: list[str]) -> dict:
+    """Live-Web-App und APK/TWA-APK fürs Übersichts-Banner.
+
+    Override: .dashboard/app.json {"live": url, "apk": url, "twa_apk": url}.
+    Auto: live = GitHub-Homepage > Haupt-App aus docs/apps.json > erste Firebase-Site;
+    APK = .apk-Asset des neuesten GitHub-Releases ("twa" im Namen = TWA-APK).
+    """
+    cfg: dict = {}
+    try:
+        cfg = json.loads((root / ".dashboard" / "app.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        pass
+    out = {"live": cfg.get("live"), "apk": cfg.get("apk"), "twa_apk": cfg.get("twa_apk"), "twa_pending": False}
+    if not out["live"]:
+        hp = meta.get("homepage") or ""
+        out["live"] = hp if hp and ".github.io" not in hp else None  # Pages = Dashboard selbst
+    if not out["live"]:
+        try:
+            j = json.loads((root / "docs" / "apps.json").read_text())
+            apps = j.get("apps", []) if j.get("repo") == repo.split("/")[-1] else []  # fremde Kopie ignorieren
+            main = next((a for a in apps if a.get("kind") == "main" and a.get("url")), None)
+            out["live"] = main["url"] if main else None
+        except (OSError, json.JSONDecodeError, AttributeError):
+            pass
+    if not out["live"] and live:
+        out["live"] = live[0]
+    if not (out["apk"] and out["twa_apk"]):
+        rel = gh_json(f"repos/{repo}/releases/latest") or {}
+        for a in rel.get("assets", []):
+            n, u = (a.get("name") or "").lower(), a.get("browser_download_url")
+            if not (n.endswith(".apk") and u):
+                continue
+            if "twa" in n:
+                out["twa_apk"] = out["twa_apk"] or u
+            else:
+                out["apk"] = out["apk"] or u
+    # TWA konfiguriert, aber noch keine APK veröffentlicht → Hinweis statt Link
+    out["twa_pending"] = not out["twa_apk"] and (root / "twa" / "twa-manifest.json").is_file()
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
@@ -210,6 +251,7 @@ def main() -> int:
         "docs": docs(root),
         "live_sites": live_sites(root),
     }
+    ev["app_links"] = app_links(root, a.repo, meta, ev["live_sites"])
     Path(a.out).write_text(json.dumps(ev, ensure_ascii=False, indent=1))
     print(f"evidence: {len(ev['commits'])} commits, {len(ev['workflows'])} workflows, "
           f"{len(iss)} issues, {len(prs)} PRs")

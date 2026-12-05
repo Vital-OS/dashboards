@@ -260,6 +260,10 @@ td a:hover{color:var(--olive)}.mono{font-family:ui-monospace,Menlo,monospace;fon
 .product .src{display:block;font-size:11px;color:var(--muted);font-family:ui-monospace,Menlo,monospace;margin-bottom:2px}
 .product .deep h4{margin-top:10px}
 .empty{font-size:12.5px;color:var(--muted);padding:6px 0}
+.ctas{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.cta{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:8px;padding:8px 13px;font-size:13px;font-weight:600;background:#fcfdf9}
+.cta .icon{width:15px;height:15px}.cta.primary{background:#32462e;color:#dfebba;border-color:#32462e}
+.cta.off{font-weight:400;color:#7a8473;border-style:dashed}
 .links{display:flex;flex-wrap:wrap;gap:8px}
 .links a{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:8px;padding:7px 11px;font-size:12px;background:#fcfdf9}
 .links a:hover{border-color:#cfd8bf;color:var(--olive-dark)}.links .icon{width:15px;height:15px}
@@ -495,6 +499,18 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
         f'<li>{icon("doc")}<a href="{e(gh)}/blob/{e(branch_ref)}/{e(f)}" target="_blank" rel="noopener">{e(f.removeprefix("docs/"))}</a></li>'
         for f in docs_files if f.endswith(".md"))[:20000] or '<li><span class="empty">Kein docs/-Ordner.</span></li>'
 
+    al = ev.get("app_links") or {}
+    cta = []
+    if al.get("live"):
+        cta.append(f'<a class="cta primary" href="{e(al["live"])}" target="_blank" rel="noopener">{icon("globe")}Live Web App</a>')
+    if al.get("apk"):
+        cta.append(f'<a class="cta" href="{e(al["apk"])}" rel="noopener">{icon("ext")}APK</a>')
+    if al.get("twa_apk"):
+        cta.append(f'<a class="cta" href="{e(al["twa_apk"])}" rel="noopener">{icon("ext")}TWA-APK</a>')
+    elif al.get("twa_pending"):
+        cta.append('<span class="cta off" title="twa/twa-manifest.json vorhanden, noch kein Release-Asset">TWA-APK: noch nicht veröffentlicht</span>')
+    cta_html = f'<div class="ctas">{"".join(cta)}</div>' if cta else ""
+
     desc = meta.get("description") or (ai.get("headline") if ai else "") or "Living Dashboard"
     pkg = ev.get("package") or {}
     version = f' · v{pkg["version"]}' if pkg.get("version") else ""
@@ -530,7 +546,7 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
   <div class="body-row">
   <main class="content">
     <section id="overview" class="hero">
-      <div><div class="eyebrow">{e(ev["repo"])}{e(version)}</div><h1>{e(name)}</h1><p class="lead">{e(desc)}</p></div>
+      <div><div class="eyebrow">{e(ev["repo"])}{e(version)}</div><h1>{e(name)}</h1><p class="lead">{e(desc)}</p>{cta_html}</div>
       <div class="status {e(status)}"><div class="big">{icon("check" if status == "green" else "alert")}</div><div><b>{e(st_label)}</b><span>{e(st_text)}</span></div></div>
     </section>
     <div class="metrics">{metrics_html}</div>
