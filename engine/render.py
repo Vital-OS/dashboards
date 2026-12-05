@@ -253,6 +253,12 @@ td a:hover{color:var(--olive)}.mono{font-family:ui-monospace,Menlo,monospace;fon
 .legend{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted)}
 .deep{font-size:13.5px;line-height:1.75;color:#3a4335}.deep h3,.deep h4,.deep h5{font-size:14px;margin:16px 0 6px;color:var(--olive-dark)}
 .deep p{margin:8px 0}.deep ul,.deep ol{padding-left:20px;margin:6px 0}
+.subhead{font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:600;margin:16px 0 4px;padding-top:12px;border-top:1px solid var(--line)}
+.subhead:first-child{margin-top:0;padding-top:0;border-top:0}
+.product{border:1px solid var(--line);border-radius:10px;background:#fcfdf9;padding:12px 16px 14px;margin:8px 0}
+.product h3{font-size:14px;margin:0 0 2px;color:var(--olive-dark)}
+.product .src{display:block;font-size:11px;color:var(--muted);font-family:ui-monospace,Menlo,monospace;margin-bottom:2px}
+.product .deep h4{margin-top:10px}
 .empty{font-size:12.5px;color:var(--muted);padding:6px 0}
 .links{display:flex;flex-wrap:wrap;gap:8px}
 .links a{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:8px;padding:7px 11px;font-size:12px;background:#fcfdf9}
@@ -313,8 +319,61 @@ def changelog_html(cl: dict | None) -> str:
             f'ohne Merge-, Bot-, Chore-, Docs- und CI-Commits · Stand {e(absdate(cl.get("generated_at")))}</p></aside>')
 
 
+PRODUCT_SECTIONS = ["Product Purpose", "Users", "Positioning", "Product Principles"]
+PRODUCT_SECTION_LABELS = {"Product Purpose": "Zweck", "Users": "Nutzer",
+                          "Positioning": "Positionierung", "Product Principles": "Prinzipien"}
+
+
+def load_product_profiles(root: Path) -> list[dict]:
+    """Liest die PRODUCT.md-Dateien eines App-Repos: Wurzel plus apps/*/PRODUCT.md."""
+    if not root or not root.is_dir():
+        return []
+    files: list[Path] = []
+    if (root / "PRODUCT.md").is_file():
+        files.append(root / "PRODUCT.md")
+    apps = root / "apps"
+    if apps.is_dir():
+        files += sorted(apps.glob("*/PRODUCT.md"))
+    profiles: list[dict] = []
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        m = re.search(r"^# (.+)$", text, flags=re.M)
+        sections: dict[str, str] = {}
+        parts = re.split(r"^## +(.+?)\s*$", text, flags=re.M)
+        for i in range(1, len(parts) - 1, 2):
+            sections[parts[i]] = parts[i + 1].strip()
+        title = m.group(1).strip() if m else ""
+        if title.lower() == "product":  # Schema-Titel der impeccable-Vorlage, kein App-Name
+            title = path.parent.name if path.parent != root else ""
+        profiles.append({"title": title,
+                         "src": str(path.relative_to(root)), "sections": sections})
+    return profiles
+
+
+def product_html(profiles: list[dict], repo_name: str = "") -> str:
+    """Rendert die Produkt-Profile als Karten — Owner-bestätigte Wahrheit, ohne KI-Lauf."""
+    blocks = []
+    for p in profiles:
+        if p.get("title"):
+            title = p["title"]
+        elif p["src"] == "PRODUCT.md":
+            title = repo_name
+        else:
+            title = p["src"].split("/")[1].replace("-", " ").capitalize()
+        body = ""
+        for sec in PRODUCT_SECTIONS:
+            content = (p.get("sections") or {}).get(sec)
+            if content:
+                body += f'<h4>{e(PRODUCT_SECTION_LABELS.get(sec, sec))}</h4>{md(content)}'
+        if not body:
+            body = '<p class="empty">PRODUCT.md ohne bekannte Abschnitte.</p>'
+        blocks.append(f'<div class="product"><h3>{e(title)}</h3>'
+                      f'<span class="src">{e(p["src"])}</span><div class="deep">{body}</div></div>')
+    return "".join(blocks)
+
+
 def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict | None = None,
-           inventory_meta: dict | None = None) -> str:
+           inventory_meta: dict | None = None, product_profiles: list[dict] | None = None) -> str:
     meta, br = ev["meta"], ev.get("branches", {})
     name = meta["name"]
     main = br.get("main") or "master"
@@ -415,6 +474,15 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
     inventory_html = (inventory_note + f'<div class="deep">{md(deep)}</div>' if deep.strip()
                       else inventory_note + '<p class="empty">Noch keine App-Funktionsinventur gespeichert.</p>')
 
+    # Produktprofil aus PRODUCT.md (deterministisch) über der KI-Inventur.
+    prod_html = product_html(product_profiles or [], name)
+    features_html = ""
+    if prod_html:
+        features_html += '<div class="subhead">Produktprofil · Owner-bestätigt aus PRODUCT.md</div>' + prod_html
+    else:
+        features_html += '<p class="empty">Dieses Repo hat noch kein PRODUCT.md — das Produktprofil fehlt (impeccable init ausstehend).</p>'
+    features_html += '<div class="subhead">Funktionsinventur · KI-Analyse aus Views, Routen und Code</div>' + inventory_html
+
     # Links
     links = [("github", "Repository", gh), ("issue", "Issues", f"{gh}/issues"), ("pulse", "Actions", f"{gh}/actions")]
     links += [("globe", s.replace("https://", ""), s) for s in ev.get("live_sites", [])[:6]]
@@ -433,7 +501,7 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
     nav = [("overview", "pulse", "Übersicht", ""), ("lage", "brain", "Lage", str(len(findings)) if findings else ""),
            ("ci", "check", "CI", str(len(red_wf)) if red_wf else ""), ("commits", "commit", "Commits", ""),
            ("issues", "issue", "Issues & PRs", str(len(issues) + len(pulls)) if issues or pulls else ""),
-           ("features", "spark", "Funktionsinventur", ""), ("links", "doc", "Docs & Links", "")]
+           ("features", "spark", "Produkt & Funktionen", ""), ("links", "doc", "Docs & Links", "")]
     nav_html = "".join(f'<a href="#{a}">{icon(i)}{e(t)}' + (f'<span class="count">{e(c)}</span>' if c else "") + "</a>"
                        for a, i, t, c in nav)
 
@@ -478,7 +546,7 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
       <div class="panel"><div class="panel-head"><div><h2>Aktivität</h2><p>Commits pro Tag, 21 Tage</p></div>{icon("pulse")}</div><div class="panel-body">{activity_svg(act)}<div class="legend"><span>{e(act[0]["day"] if act else "")}</span><span>{act_sum} gesamt</span><span>heute</span></div></div></div>
     </div>
     <div class="panel" id="issues"><div class="panel-head"><div><h2>Issues &amp; Pull Requests</h2><p>offen</p></div>{icon("issue")}</div><div class="panel-body"><ul class="list">{ip_html}</ul></div></div>
-    <div class="panel" id="features"><div class="panel-head"><div><h2>App-Funktionsinventur</h2><p>Aus den Views, Routen und dem Code · {e(absdate(last_inventory) if last_inventory else "noch nie")}</p></div>{icon("spark")}</div><div class="panel-body">{inventory_html}</div></div>
+    <div class="panel" id="features"><div class="panel-head"><div><h2>Produkt &amp; Funktionsinventur</h2><p>Produktprofil aus PRODUCT.md · Inventur aus Views und Code · {e(absdate(last_inventory) if last_inventory else "noch nie")}</p></div>{icon("spark")}</div><div class="panel-body">{features_html}</div></div>
     <div class="grid" id="links">
       <div class="panel"><div class="panel-head"><div><h2>Links</h2><p>Repo, Live, Apps</p></div>{icon("globe")}</div><div class="panel-body"><div class="links">{links_html}</div></div></div>
       <div class="panel"><div class="panel-head"><div><h2>Docs</h2><p>docs/*.md auf {e(branch_ref)}</p></div>{icon("doc")}</div><div class="panel-body"><ul class="list">{docs_html}</ul></div></div>
@@ -503,6 +571,7 @@ def main() -> int:
     ap.add_argument("--state", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--changelog", help="changelog.json aus changelog.py (optional)")
+    ap.add_argument("--product-root", help="App-Repo-Checkout: PRODUCT.md an der Wurzel und apps/*/PRODUCT.md (optional)")
     a = ap.parse_args()
     ev = json.loads(Path(a.evidence).read_text())
     asm = json.loads(Path(a.assessment).read_text())
@@ -524,10 +593,13 @@ def main() -> int:
             changelog = json.loads(Path(a.changelog).read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             changelog = None
-    (out / "index.html").write_text(render(ev, asm, deep, deep_at, changelog, inventory_meta), encoding="utf-8")
+    product_profiles = load_product_profiles(Path(a.product_root)) if a.product_root else []
+    (out / "index.html").write_text(render(ev, asm, deep, deep_at, changelog, inventory_meta, product_profiles), encoding="utf-8")
     ev_slim = {k: v for k, v in ev.items() if k != "docs"}
     (out / "dashboard.json").write_text(json.dumps({"evidence": ev_slim, "assessment": asm,
-                                                     "inventory": inventory_meta}, ensure_ascii=False, indent=1))
+                                                     "inventory": inventory_meta,
+                                                     "product": [{"title": p["title"], "src": p["src"]} for p in product_profiles]},
+                                                    ensure_ascii=False, indent=1))
     print(f"rendered {out / 'index.html'}")
     return 0
 

@@ -122,6 +122,8 @@ jobs:
             Das Repo liegt unter ./repo; lies zuerst ./repo/.dashboard/inventory.yml für App-Name,
             Quellwurzeln und Navigations-/Router-Einstiege. Falls diese Konfiguration fehlt, ermittle
             die aktiven Einstiege aus Navigation, Router und Host-Integration und benenne die Lücke.
+            Lies außerdem ./repo/PRODUCT.md und falls vorhanden ./repo/apps/*/PRODUCT.md: das ist die
+            vom Owner bestätigte Produkt-Wahrheit. Gleiche die Inventur damit ab und widersprich ihr nicht.
             Nutze die letzte Inventur ./state/inventory.md als Verlauf und ./work/evidence.json nur
             als Zusatzkontext. Prüfe jede View gegen Navigation/Routes/Host-Integration; eine vorhandene
             Datei allein belegt keine erreichbare Funktion. Verfolge Daten-/Service-Verknüpfungen und
@@ -184,7 +186,7 @@ jobs:
         run: python3 engine-src/engine/changelog.py --repo "$GITHUB_REPOSITORY" --out work/changelog.json
 
       - name: Dashboard rendern
-        run: python3 engine-src/engine/render.py --evidence work/evidence.json --assessment work/assessment.json --state state --out site-dash --changelog work/changelog.json
+        run: python3 engine-src/engine/render.py --evidence work/evidence.json --assessment work/assessment.json --state state --out site-dash --changelog work/changelog.json --product-root repo
 
       - name: Lage-Issue pflegen
         run: |
