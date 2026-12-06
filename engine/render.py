@@ -376,8 +376,18 @@ def product_html(profiles: list[dict], repo_name: str = "") -> str:
     return "".join(blocks)
 
 
+def load_view_audits(root: Path) -> list[dict]:
+    """Listet View-Audits als Quellen, ohne ihren Text als Release-Beleg zu werten."""
+    views = root / "src" / "views" if root and root.is_dir() else None
+    if not views or not views.is_dir():
+        return []
+    return [{"view": path.parent.name, "src": str(path.relative_to(root))}
+            for path in sorted(views.glob("**/AUDIT.md"))]
+
+
 def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict | None = None,
-           inventory_meta: dict | None = None, product_profiles: list[dict] | None = None) -> str:
+           inventory_meta: dict | None = None, product_profiles: list[dict] | None = None,
+           view_audits: list[dict] | None = None) -> str:
     meta, br = ev["meta"], ev.get("branches", {})
     name = meta["name"]
     main = br.get("main") or "master"
@@ -482,10 +492,20 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
     prod_html = product_html(product_profiles or [], name)
     features_html = ""
     if prod_html:
-        features_html += '<div class="subhead">Produktprofil · Owner-bestätigt aus PRODUCT.md</div>' + prod_html
+        features_html += '<div class="subhead">Produktkontext aus PRODUCT.md</div>' + prod_html
     else:
         features_html += '<p class="empty">Dieses Repo hat noch kein PRODUCT.md — das Produktprofil fehlt (impeccable init ausstehend).</p>'
-    features_html += '<div class="subhead">Funktionsinventur · KI-Analyse aus Views, Routen und Code</div>' + inventory_html
+    audits = view_audits or []
+    if audits:
+        revision = (ev.get("work") or {}).get("sha") or main
+        audit_links = "".join(
+            f'<li><a href="{e(gh)}/blob/{e(revision)}/{e(row["src"])}" target="_blank" rel="noopener">'
+            f'{e(row["view"])} · AUDIT.md</a></li>' for row in audits)
+        features_html += '<div class="subhead">View-Audits · Quellen am geprüften Commit</div>'
+        features_html += f'<ul class="list">{audit_links}</ul>'
+    else:
+        features_html += '<p class="empty">Keine View-Audits unter src/views gefunden; Funktionsstand anhand Navigation und Code prüfen.</p>'
+    features_html += '<div class="subhead">Funktionsinventur · Abgleich aus Produktkontext, Audits, Navigation und Code</div>' + inventory_html
 
     # Links
     links = [("github", "Repository", gh), ("issue", "Issues", f"{gh}/issues"), ("pulse", "Actions", f"{gh}/actions")]
@@ -610,11 +630,13 @@ def main() -> int:
         except json.JSONDecodeError:
             changelog = None
     product_profiles = load_product_profiles(Path(a.product_root)) if a.product_root else []
-    (out / "index.html").write_text(render(ev, asm, deep, deep_at, changelog, inventory_meta, product_profiles), encoding="utf-8")
+    view_audits = load_view_audits(Path(a.product_root)) if a.product_root else []
+    (out / "index.html").write_text(render(ev, asm, deep, deep_at, changelog, inventory_meta, product_profiles, view_audits), encoding="utf-8")
     ev_slim = {k: v for k, v in ev.items() if k != "docs"}
     (out / "dashboard.json").write_text(json.dumps({"evidence": ev_slim, "assessment": asm,
                                                      "inventory": inventory_meta,
-                                                     "product": [{"title": p["title"], "src": p["src"]} for p in product_profiles]},
+                                                     "product": [{"title": p["title"], "src": p["src"]} for p in product_profiles],
+                                                     "view_audits": view_audits},
                                                     ensure_ascii=False, indent=1))
     print(f"rendered {out / 'index.html'}")
     return 0
