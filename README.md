@@ -17,6 +17,7 @@ siehe [`living-areas/`](living-areas/README.md) + Workflow `living-areas.yml`.
 | Ampel | `engine/assess.py` (Regeln) | rot = CI auf dev/master rot (≤14 Tage) oder dev/master divergiert · gelb = Promotion hängt >24 h, PR >7 Tage |
 | Lagebild | Gemini (`GEMINI_API_KEY`), jeder Lauf | Headline, Lage, Auffälligkeiten, ≤3 nächste Schritte, offene Owner-Fragen — nur aus Evidenz |
 | App-Funktionsinventur | Claude Code Action (`CLAUDE_CODE_OAUTH_TOKEN`), montags | prüft konfigurierte Views/Routes und schreibt `inventory.md` mit Belegen |
+| Produktkontext und View-Audits | `engine/render.py`, bei jedem Lauf | zeigt `PRODUCT.md` sowie Links auf `src/views/**/AUDIT.md` am geprüften Commit; die Inventur gleicht beides mit Navigation und Code ab |
 | Lage-Issue | `engine/issue.py` | genau ein Issue (Label `dashboard`), öffnet nur bei Regel-Rot, schließt sich bei Grün/Gelb |
 | Zustand | Branch `dashboard` im Ziel-Repo | `index.html`, `dashboard.json`, `inventory.md`, `inventory.meta.json` — Gedächtnis für den nächsten Lauf |
 | Pages | Jekyll über `docs/` + Dashboard als `/index.html` | eine vorhandene docs-Startseite wandert nach `/docs.html` |
