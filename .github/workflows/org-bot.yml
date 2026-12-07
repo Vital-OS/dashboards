@@ -154,10 +154,12 @@ jobs:
         run: |
           set -euo pipefail
           for i in $(seq 1 30); do
-            st=$(gh api "repos/${REPO}/commits/${SHA}/check-runs?per_page=100" \
-              -q '[.check_runs[] | select(.name=="check")][0].conclusion // ""')
-            if [ "$st" = "success" ]; then echo "Check grün."; exit 0; fi
-            echo "Check noch '$st', warte."
+            pending=$(gh api "repos/${REPO}/commits/${SHA}/check-runs?per_page=100" \
+              -q '[.check_runs[] | select(.name=="check" and .status!="completed")] | length')
+            ok=$(gh api "repos/${REPO}/commits/${SHA}/check-runs?per_page=100" \
+              -q '[.check_runs[] | select(.name=="check" and .conclusion=="success")] | length')
+            if [ "$pending" = "0" ] && [ "$ok" != "0" ]; then echo "Check grün ($ok)."; exit 0; fi
+            echo "Checks fertig-grün: $ok, noch laufend: $pending."
             sleep 10
           done
           echo "::error::Check nicht grün."
@@ -184,6 +186,15 @@ jobs:
           while IFS= read -r pr; do
             [ -n "$pr" ] || continue
             echo "=== PR #${pr} ==="
-            PR="$pr" bash .github/scripts/org-bot-classify.sh || { echo "::warning::PR #${pr}: Klassifikation fehlgeschlagen."; }
+            # Zwei Check-Läufe (push und pull_request) starten versetzt.
+            # Solange einer noch läuft, sagt das Skript "pending" und mergt nicht.
+            for try in $(seq 1 18); do
+              out=$(PR="$pr" bash .github/scripts/org-bot-classify.sh 2>&1) || echo "::warning::PR #${pr}: Klassifikation fehlgeschlagen."
+              printf '%s\n' "$out"
+              case "$out" in
+                *"Checks laufen noch"*|*"Checks pending"*) echo "Noch nicht entschieden, Versuch $try."; sleep 10 ;;
+                *) break ;;
+              esac
+            done
           done <<< "$prs"
           exit 0
