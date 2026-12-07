@@ -19,7 +19,7 @@ siehe [`living-areas/`](living-areas/README.md) + Workflow `living-areas.yml`.
 | App-Funktionsinventur | Claude Code Action (`CLAUDE_CODE_OAUTH_TOKEN`), montags | prüft konfigurierte Views/Routes und schreibt `inventory.md` mit Belegen |
 | Produktkontext und View-Audits | `engine/render.py`, bei jedem Lauf | zeigt `PRODUCT.md` sowie Links auf `src/views/**/AUDIT.md` am geprüften Commit; die Inventur gleicht beides mit Navigation und Code ab |
 | Lage-Issue | `engine/issue.py` | genau ein Issue (Label `dashboard`), öffnet nur bei Regel-Rot, schließt sich bei Grün/Gelb |
-| Zustand | Branch `dashboard` im Ziel-Repo | `index.html`, `dashboard.json`, `inventory.md`, `inventory.meta.json` — Gedächtnis für den nächsten Lauf |
+| Zustand | Branch `dashboard` im Ziel-Repo | `index.html`, `dashboard.json`, `inventory.md`, `inventory.meta.json` — Gedächtnis für den nächsten Lauf. LFS-Payloads werden nicht ausgecheckt (`GIT_LFS_SKIP_SMUDGE`); ein fehlendes Objekt bricht den Lauf nicht ab |
 | Pages | Jekyll über `docs/` + Dashboard als `/index.html` | eine vorhandene docs-Startseite wandert nach `/docs.html` |
 
 ## App-Funktionsinventur
