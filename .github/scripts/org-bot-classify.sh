@@ -120,11 +120,13 @@ pin_gitlinks_ok() {
 # einem echten erfolgreichen Check (skipped/neutral allein reicht nicht).
 checks_state() {
   local sha="$1" pending=0 failed=0 seen=0 ok=0 names="" name status conclusion app rows
+  # Nicht @tsv: bash read fasst leere Felder zusammen, dann rutscht
+  # app.slug in conclusion und der eigene laufende Job zählt als pending.
   if ! rows="$(gh api --paginate "repos/${REPO}/commits/${sha}/check-runs?per_page=100" \
-    -q '.check_runs | sort_by(.started_at) | reverse | .[] | [.name, .status, (.conclusion // ""), (.app.slug // "")] | @tsv')"; then
+    -q '.check_runs | sort_by(.started_at) | reverse | .[] | [.name, .status, (.conclusion // "-"), (.app.slug // "-")] | join("|")')"; then
     echo "Checks nicht lesbar (API-Fehler)." >&2; echo unknown; return 0
   fi
-  while IFS=$'\t' read -r name status conclusion app; do
+  while IFS='|' read -r name status conclusion app; do
     [ -n "$name" ] || continue
     case " $names " in *" $name "*) continue ;; esac
     names="$names $name"
