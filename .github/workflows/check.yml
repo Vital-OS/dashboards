@@ -1,0 +1,14 @@
+name: check
+# Org-Bot mergt fail-closed nur mit mindestens einem erfolgreichen Check,
+# der nicht open-pr/classify-merge ist. Dieses Repo hat sonst keinen
+# PR-Check. Der Lauf ist absichtlich leer: die Engine baut hier nichts.
+on:
+  push:
+    branches: ["codex/**", "vibe/**", "claude/**", "research/**", "orch/**", "engine"]
+  pull_request:
+    branches: [engine, gh-pages]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Engine-Repo, kein App-Build."

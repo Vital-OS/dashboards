@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "dependabot/*": false,
+      "dependabot/**": false,
+      "codex/*": false,
+      "vibe/*": false,
+      "claude/*": false,
+      "research/*": false,
+      "orch/*": false,
+      "ci-test/*": false
+    }
+  }
+}

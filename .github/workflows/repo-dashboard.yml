@@ -49,6 +49,12 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+      # lfs:false gilt nur für actions/checkout. Auf den Runnern ist
+      # filter.lfs global und required, deshalb smudgen git archive
+      # (Zustand laden) und git worktree add danach trotzdem. Das Board
+      # braucht keine LFS-Payloads. Ein 404 auf ein fehlendes Objekt
+      # (coach-dev: fma.owl) darf den Lauf nicht abbrechen.
+      GIT_LFS_SKIP_SMUDGE: "1"
     outputs:
       version: ${{ steps.state.outputs.version }}
       generated_at: ${{ steps.state.outputs.generated_at }}
