@@ -48,7 +48,7 @@ fi
 MODE="${MODE:-docs}"
 EVENT="${EVENT:-pull_request_target}"
 DRY_RUN="${DRY_RUN:-}"
-PREFIXES="${ORG_BOT_PREFIXES:-codex/ vibe/ claude/ research/ orch/}"
+PREFIXES="${ORG_BOT_PREFIXES:-codex/ vibe/ claude/ research/ orch/ cursor/}"
 
 ensure_label() {
   gh label create "$1" -R "$REPO" --color "$2" --description "$3" 2>/dev/null || true
