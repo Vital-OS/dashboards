@@ -258,6 +258,11 @@ jobs:
   # (actions/deploy-pages#383). Tägliche Läufe ohne neuen Commit trafen das jedes Mal.
   # Darum deployen wir selbst mit dem SHA des frischen Zustand-Commits auf Branch
   # dashboard als Build-Version und prüfen danach, ob die Live-Seite den neuen Stand zeigt.
+  # Dicht aufeinanderfolgende Deploys scheitern außerdem flüchtig (deployment_failed,
+  # error, lost oder Hänger in der Warteschlange), obwohl das Artefakt in Ordnung ist.
+  # Dann legen wir dasselbe Artefakt bis zu zweimal neu an: neues OIDC-Token, Backoff,
+  # Build-Version mit Suffix -retryN, damit Pages den Versuch nicht als Duplikat verwirft.
+  # Ein Abbruch durch einen neueren Lauf wird nicht wiederholt.
   deploy:
     needs: build
     runs-on: ubuntu-latest
@@ -277,25 +282,154 @@ jobs:
         with:
           script: |
             const { owner, repo } = context.repo;
-            const version = process.env.BUILD_VERSION || context.sha;
+            const baseVersion = process.env.BUILD_VERSION || context.sha;
             const { data } = await github.rest.actions.listWorkflowRunArtifacts({ owner, repo, run_id: context.runId, per_page: 100 });
             const art = data.artifacts.find(a => a.name === 'github-pages' && !a.expired);
             if (!art) { core.setFailed('Artefakt github-pages fehlt.'); return; }
-            const oidc_token = await core.getIDToken();
-            core.info(`Pages-Deployment: Artefakt ${art.id}, Build-Version ${version}`);
-            const created = (await github.request('POST /repos/{owner}/{repo}/pages/deployments',
-              { owner, repo, artifact_id: art.id, pages_build_version: version, oidc_token })).data;
-            const deploymentId = created.id || (created.status_url || '').split('/').pop() || version;
-            core.setOutput('page_url', created.page_url || '');
-            for (let i = 0; i < 120; i++) {
-              await new Promise(r => setTimeout(r, 5000));
-              const st = (await github.request('GET /repos/{owner}/{repo}/pages/deployments/{deploymentId}',
-                { owner, repo, deploymentId })).data.status;
-              core.info(`Status: ${st}`);
-              if (st === 'succeed') return;
-              if (/fail|error|cancel|lost/.test(st)) { core.setFailed(`Pages-Deployment: ${st}`); return; }
+
+            const MAX_RETRIES = 2;
+            const POLL_LIMIT = 120;
+            const POLL_MS = 5000;
+            const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+            const versionFor = (attempt) => attempt === 0 ? baseVersion : `${baseVersion}-retry${attempt}`;
+
+            const isRetryableStatus = (st) =>
+              st === 'deployment_failed' || st === 'deployment_lost' || st === 'error' || /_error$/.test(st || '');
+
+            const cancelSaysNewer = (body) =>
+              /more recent|newer|supersed|another deployment|subsequent|neuer/.test(
+                JSON.stringify(body?.error ?? '').toLowerCase());
+
+            const createIsTransient = (error) => {
+              const status = error.status || error.response?.status;
+              const msg = `${error.message || ''} ${JSON.stringify(error.response?.data || '')}`.toLowerCase();
+              if (!status || status === 429 || status >= 500) return true;
+              return (status === 400 || status === 409 || status === 422) && /version|duplicate|already|unique/.test(msg);
+            };
+
+            async function newerDeploymentExists(deploymentId, createdAt) {
+              try {
+                const listed = (await github.request('GET /repos/{owner}/{repo}/pages/deployments', {
+                  owner, repo, per_page: 20
+                })).data;
+                const items = Array.isArray(listed) ? listed : [];
+                const mine = createdAt ? new Date(createdAt).getTime() : NaN;
+                if (!Number.isFinite(mine)) return false;
+                return items.some(d => String(d.id) !== String(deploymentId) && d.created_at && new Date(d.created_at).getTime() > mine);
+              } catch (error) {
+                core.warning(`Abbruchursache nicht prüfbar (Deployments auflisten): ${error.message}`);
+                return false;
+              }
             }
-            core.setFailed('Pages-Deployment: Zeitüberschreitung.');
+
+            async function cancelDeployment(deploymentId) {
+              try {
+                await github.request('POST /repos/{owner}/{repo}/pages/deployments/{deploymentId}/cancel', {
+                  owner, repo, deploymentId
+                });
+                core.info(`Hängendes Deployment ${deploymentId} abgebrochen, damit der neue Versuch nicht dahinter wartet.`);
+              } catch (error) {
+                core.warning(`Hängendes Deployment ${deploymentId} ließ sich nicht abbrechen: ${error.message}`);
+              }
+            }
+
+            for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+              if (attempt > 0) {
+                const wait = 15 * 2 ** (attempt - 1);
+                core.warning(`Neuer Versuch ${attempt} von ${MAX_RETRIES} in ${wait} Sekunden (Backoff).`);
+                await sleep(wait * 1000);
+              }
+
+              const version = versionFor(attempt);
+              const oidc_token = await core.getIDToken();
+              const size = art.size_in_bytes != null ? `, ${art.size_in_bytes} Bytes` : '';
+              core.info(`Pages-Deployment: Artefakt ${art.id}${size}, Build-Version ${version}, Versuch ${attempt + 1} von ${MAX_RETRIES + 1}.`);
+
+              let created;
+              try {
+                created = (await github.request('POST /repos/{owner}/{repo}/pages/deployments', {
+                  owner, repo, artifact_id: art.id, pages_build_version: version, oidc_token
+                })).data;
+              } catch (error) {
+                const status = error.status || error.response?.status;
+                core.warning(`Pages-Deployment anlegen fehlgeschlagen (HTTP ${status || 'unbekannt'}): ${error.message}`);
+                if (createIsTransient(error) && attempt < MAX_RETRIES) continue;
+                core.setFailed(`Pages-Deployment: Anlegen fehlgeschlagen${status ? ` (HTTP ${status})` : ''}.`);
+                return;
+              }
+
+              const deploymentId = created.id || (created.status_url || '').split('/').pop() || version;
+              core.setOutput('page_url', created.page_url || '');
+
+              let terminal = null;
+              let pollErrors = 0;
+              for (let i = 0; i < POLL_LIMIT; i++) {
+                await sleep(POLL_MS);
+                let body;
+                try {
+                  body = (await github.request('GET /repos/{owner}/{repo}/pages/deployments/{deploymentId}', {
+                    owner, repo, deploymentId
+                  })).data;
+                } catch (error) {
+                  pollErrors++;
+                  core.warning(`Statusabfrage fehlgeschlagen (${pollErrors}): ${error.message}`);
+                  if (pollErrors >= 5) {
+                    terminal = { st: 'error', body: { error: { message: error.message } } };
+                    break;
+                  }
+                  continue;
+                }
+                pollErrors = 0;
+                const st = body.status;
+                core.info(`Status: ${st}`);
+                if (st === 'succeed') return;
+                if (st === 'deployment_attempt_error') {
+                  core.warning('Pages meldet einen vorübergehenden Fehler und versucht selbst erneut. Warte weiter.');
+                  continue;
+                }
+                if (st === 'deployment_content_failed' || /fail|error|lost|cancel/.test(st || '')) {
+                  terminal = { st, body };
+                  break;
+                }
+              }
+
+              if (!terminal) {
+                core.warning(`Pages-Deployment: Zeitüberschreitung nach ${POLL_LIMIT} Statusabfragen (je ${POLL_MS / 1000}s).`);
+                if (attempt < MAX_RETRIES) {
+                  await cancelDeployment(deploymentId);
+                  continue;
+                }
+                core.setFailed('Pages-Deployment: Zeitüberschreitung.');
+                return;
+              }
+
+              const { st, body } = terminal;
+              const detail = body?.error ? ` ${JSON.stringify(body.error)}` : '';
+              if (st === 'deployment_content_failed') {
+                core.setFailed(`Pages-Deployment: Artefakt abgelehnt (${st}).${detail} Kein erneuter Versuch.`);
+                return;
+              }
+              if (/cancel/.test(st || '')) {
+                const newer = cancelSaysNewer(body) || await newerDeploymentExists(deploymentId, body?.created_at);
+                if (newer) {
+                  core.setFailed(`Pages-Deployment durch einen neueren Lauf abgebrochen (${st}). Kein erneuter Versuch.`);
+                  return;
+                }
+                core.setFailed(`Pages-Deployment: ${st}.${detail}`);
+                return;
+              }
+              if (isRetryableStatus(st)) {
+                if (attempt < MAX_RETRIES) {
+                  core.warning(`Pages-Deployment: ${st}.${detail} Dasselbe Artefakt wird erneut angelegt.`);
+                  continue;
+                }
+                core.setFailed(`Pages-Deployment: ${st} (nach ${MAX_RETRIES + 1} Versuchen).`);
+                return;
+              }
+              core.setFailed(`Pages-Deployment: ${st || 'unbekannter Status'}.${detail}`);
+              return;
+            }
 
       - name: Live-Stand prüfen
         env:
