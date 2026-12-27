@@ -115,6 +115,15 @@ def gemini(prompt: str) -> dict | None:
         out = json.loads(text)
         out["model"] = model
         return out
+    except urllib.error.HTTPError as e:
+        # Statuscode und Anfang der Antwort nennen, sonst bleibt die Ursache (Key, Kontingent, Modell) unsichtbar.
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", "replace")[:300].replace("\n", " ")
+        except Exception:
+            pass
+        print(f"::warning::Gemini-Einschätzung fehlgeschlagen: HTTP {e.code} (Modell {model}) {detail}")
+        return None
     except (urllib.error.URLError, KeyError, IndexError, json.JSONDecodeError, TimeoutError) as e:
         print(f"::warning::Gemini-Einschätzung fehlgeschlagen: {type(e).__name__}")
         return None
