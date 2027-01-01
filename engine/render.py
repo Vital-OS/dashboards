@@ -385,6 +385,31 @@ def load_view_audits(root: Path) -> list[dict]:
             for path in sorted(views.glob("**/AUDIT.md"))]
 
 
+def desk_navigation(repo: str) -> str:
+    """Only public routing metadata belongs on the Pages build."""
+    owner, _, name = repo.lower().partition("/")
+    if owner not in ("vital-os", "nimmsel23") or not re.fullmatch(r"[a-z0-9-]+-dev", name):
+        return ""
+    slug = name[:-4]
+    product = "coach-tool" if slug == "coach" else slug
+    links = [
+        ("CTO · Nachweise", f"https://vos-cto.web.app/?product={product}#delivery"),
+        ("PM · " + slug.capitalize(), f"https://vos-cpo.web.app/#pm-product/{product}"),
+    ]
+    page = {"fitness": "fitness-product", "coach": "coach"}.get(slug)
+    if page:
+        links.append(("Produktdashboard", f"https://vital-os.github.io/dashboards/{page}/"))
+    parent = {"learn": "fitness", "skills": "plan", "6pack": "plan"}.get(slug)
+    if parent:
+        links.append(("Aktive Quelle · " + parent.capitalize(), f"https://vital-os.github.io/{parent}-dev/"))
+    for child in {"plan": ["6pack", "skills"], "fitness": ["learn"]}.get(slug, []):
+        links.append(("PM · " + child.capitalize(), f"https://vos-cpo.web.app/#pm-product/{child}"))
+    links.append(("Repository", f"https://github.com/Vital-OS/{name}"))
+    return ('<nav aria-label="Produkt und Technik" style="display:flex;flex-wrap:wrap;gap:6px 20px;margin-bottom:16px">'
+            + "".join(f'<a style="padding:10px 0;text-decoration:underline" href="{e(url)}">{e(label)} ↗</a>'
+                      for label, url in links) + '</nav>')
+
+
 def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict | None = None,
            inventory_meta: dict | None = None, product_profiles: list[dict] | None = None,
            view_audits: list[dict] | None = None) -> str:
@@ -565,6 +590,7 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
   <span class="stamp"><span class="dot {e(status)}"></span>Stand {e(absdate(ev["generated_at"]))}</span></header>
   <div class="body-row">
   <main class="content">
+    {desk_navigation(ev["repo"])}
     <section id="overview" class="hero">
       <div><div class="eyebrow">{e(ev["repo"])}{e(version)}</div><h1>{e(name)}</h1><p class="lead">{e(desc)}</p>{cta_html}</div>
       <div class="status {e(status)}"><div class="big">{icon("check" if status == "green" else "alert")}</div><div><b>{e(st_label)}</b><span>{e(st_text)}</span></div></div>
@@ -591,7 +617,7 @@ def render(ev: dict, asm: dict, deep: str, deep_at: str | None, changelog: dict 
   {changelog_html(changelog)}
   </div>
   <footer class="footer"><span><span class="dot {e(status)}"></span> Automatisch erzeugt aus GitHub origin · {e(absdate(ev["generated_at"]))}</span>
-  <span>Engine: <a href="https://github.com/nimmsel23/dashboards/tree/engine">nimmsel23/dashboards@engine</a></span>
+  <span>Engine: <a href="https://github.com/Vital-OS/dashboards/tree/engine">Vital-OS/dashboards@engine</a></span>
   <span>Rohdaten: <a href="dashboard.json">dashboard.json</a></span></footer>
 </div>
 </div>
